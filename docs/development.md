@@ -90,6 +90,26 @@ cargo test -p perigee-policy-vault
 bash scripts/coverage.sh   # see docs/COVERAGE.md
 ```
 
+### Property-based boundary tests (API-39)
+
+Cursor, filter, identifier and amount parsing have bounded `proptest` suites —
+`core/src/pagination.rs` (`mod boundary_tests`) covers malformed cursor
+encodings, out-of-range `limit` values, unknown sort/filter names and hostile
+SQL identifiers; `core/src/rounding.rs` (`mod boundary_tests`) covers fee and
+amount arithmetic at `0`, `u64::MAX` and every basis-point rate.
+
+```bash
+cargo test -p Perigee-core --lib boundary_
+PROPTEST_CASES=2000 cargo test -p Perigee-core --lib boundary_   # longer run
+```
+
+They run 256 cases by default (2 000 with `--features fuzz`) and are part of the
+ordinary `cargo test -p Perigee-core --lib` run, so no separate job is needed.
+A failure is reproducible: `proptest` writes the failing input to
+`core/proptest-regressions/<module>.txt` and replays that file before generating
+new cases on the next run, so re-running the same command reproduces it until
+the file is deleted.
+
 GraphQL schema checks run in their own small crate:
 
 ```bash

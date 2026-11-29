@@ -629,3 +629,348 @@ mod tests {
         }
     }
 }
+
+/// API-39: bounded property-based tests for the REST query-boundary surface.
+///
+/// The example-based `tests` module above pins known cases. These sweep the
+/// space around them — arbitrary `limit` strings, unknown sort fields and
+/// filter names, invalid identifiers and malformed cursor encodings — and
+/// assert only two things: the parser never panics, and nothing outside an
+/// allowlist is ever accepted or turned into SQL.
+///
+/// The case count is bounded and can be raised with `PROPTEST_CASES` (or by
+/// building with `--features fuzz`), so a plain `cargo test` stays fast:
+///
+/// ```text
+/// cargo test -p Perigee-core --lib boundary_
+/// PROPTEST_CASES=2000 cargo test -p Perigee-core --lib boundary_
+/// ```
+///
+/// A failure is reproducible: proptest writes the failing input to
+/// `core/proptest-regressions/<module>.txt` and replays it before generating
+/// new cases on the next run. Keep that file until the fix lands.
+#[cfg(test)]
+mod boundary_tests {
+    use super::*;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use base64::Engine;
+    use proptest::prelude::*;
+
+    const SPEC: EndpointSpec = EndpointSpec {
+        name: "GET /boundary",
+        sortable: &["created_at", "name"],
+        default_sort: "created_at",
+        default_direction: Direction::Desc,
+        filterable: &["status"],
+    };
+
+    fn codec() -> CursorCodec {
+        CursorCodec::new(b"boundary-secret")
+    }
+
+    /// `PROPTEST_CASES` wins (reproducible re-runs), then the `fuzz` feature,
+    /// then a default small enough for an ordinary `cargo test`.
+    fn boundary_cases() -> u32 {
+        std::env::var("PROPTEST_CASES")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(if cfg!(feature = "fuzz") { 2_000 } else { 256 })
+    }
+
+    fn arb_text() -> impl Strategy<Value = String> {
+        proptest::collection::vec(any::<char>(), 0..=24)
+            .prop_map(|chars| chars.into_iter().collect())
+    }
+
+    fn one(name: &str, value: &str) -> Vec<(String, String)> {
+        vec![(name.to_string(), value.to_string())]
+    }
+
+    /// A cursor produced by the real encoder, so the tampering tests start
+    /// from a signature that genuinely verifies.
+    fn sample_cursor() -> String {
+        let items: Vec<(String, String)> = (0..6)
+            .map(|i| (format!("2026-01-0{}", i / 2 + 1), format!("id{i:03}")))
+            .collect();
+        let request = PageRequest::parse(&SPEC, &codec(), &one("limit", "2")).unwrap();
+        paginate_slice(&items, &request, &codec(), |row| row.clone())
+            .unwrap()
+            .pagination
+            .next_cursor
+            .unwrap()
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(boundary_cases()))]
+
+        /// Any `limit` either fails with a limit error or lands in 1..=100.
+        #[test]
+        fn boundary_limit_never_passes_an_out_of_range_page(value in arb_text()) {
+            match PageRequest::parse(&SPEC, &codec(), &one("limit", &value)) {
+                Ok(request) => prop_assert!((1..=MAX_PAGE_SIZE).contains(&request.limit)),
+                Err(error) => prop_assert!(matches!(
+                    error,
+                    PaginationError::InvalidLimit | PaginationError::LimitTooLarge
+                )),
+            }
+        }
+
+        /// `sort` accepts only allowlisted fields, and the leading `-` is the
+        /// only thing that selects descending order.
+        #[test]
+        fn boundary_sort_accepts_only_allowlisted_identifiers(value in arb_text()) {
+            match PageRequest::parse(&SPEC, &codec(), &one("sort", &value)) {
+                Ok(request) => {
+                    prop_assert!(SPEC.sortable.contains(&request.sort.field.as_str()));
+                    let expected = if value.starts_with('-') {
+                        Direction::Desc
+                    } else {
+                        Direction::Asc
+                    };
+                    prop_assert_eq!(request.sort.direction, expected);
+                }
+                Err(error) => prop_assert_eq!(error.code(), "invalid_sort"),
+            }
+        }
+
+        /// Unknown filter names are rejected; allowlisted ones carry their
+        /// value through untouched.
+        #[test]
+        fn boundary_filter_names_are_allowlisted(key in arb_text(), value in arb_text()) {
+            let query = one(&format!("filter[{key}]"), &value);
+
+            match PageRequest::parse(&SPEC, &codec(), &query) {
+                Ok(request) => {
+                    prop_assert!(SPEC.filterable.contains(&key.as_str()));
+                    prop_assert_eq!(request.filters.get(&key), Some(&value));
+                }
+                Err(error) => {
+                    prop_assert_eq!(error.code(), "invalid_filter");
+                    prop_assert!(!SPEC.filterable.contains(&key.as_str()));
+                }
+            }
+        }
+
+        /// A cursor is opaque and signed: base64 that never came from the
+        /// encoder must fail closed with `InvalidCursor`, never panic.
+        #[test]
+        fn boundary_malformed_cursor_encodings_fail_closed(
+            body in proptest::collection::vec(any::<u8>(), 0..=96),
+            tag in proptest::collection::vec(any::<u8>(), 0..=48),
+        ) {
+            let token = format!(
+                "{}.{}",
+                URL_SAFE_NO_PAD.encode(&body),
+                URL_SAFE_NO_PAD.encode(&tag)
+            );
+
+            let error = PageRequest::parse(&SPEC, &codec(), &one("cursor", &token)).unwrap_err();
+            prop_assert_eq!(error, PaginationError::InvalidCursor);
+        }
+
+        /// Arbitrary strings take the same path: no panic, no accidental
+        /// acceptance.
+        #[test]
+        fn boundary_arbitrary_cursor_strings_fail_closed(token in arb_text()) {
+            let error = PageRequest::parse(&SPEC, &codec(), &one("cursor", &token)).unwrap_err();
+            prop_assert!(matches!(
+                error,
+                PaginationError::InvalidCursor | PaginationError::CursorMismatch
+            ));
+        }
+
+        /// Changing a character of the signed body invalidates the signature.
+        #[test]
+        fn boundary_editing_a_signed_cursor_body_is_always_rejected(
+            offset in any::<usize>(),
+            replacement in proptest::sample::select(vec!['A', 'B', 'z', '0', '_', '-']),
+        ) {
+            let token = sample_cursor();
+            let separator = token.find('.').unwrap();
+            // The last body character may alias another encoding of the same
+            // bytes, so only the interior of the body is swept.
+            prop_assume!(separator > 1);
+
+            let mut chars: Vec<char> = token.chars().collect();
+            let index = offset % (separator - 1);
+            prop_assume!(chars[index] != replacement);
+            chars[index] = replacement;
+            let mutated: String = chars.into_iter().collect();
+
+            let error = PageRequest::parse(&SPEC, &codec(), &one("cursor", &mutated)).unwrap_err();
+            prop_assert_eq!(error, PaginationError::InvalidCursor);
+        }
+
+        /// Whatever field a `PageRequest` carries, a SQL fragment is produced
+        /// only for a plain identifier — and then it holds nothing else.
+        #[test]
+        fn boundary_identifiers_never_reach_sql_unescaped(field in arb_text()) {
+            let mut request = PageRequest::parse(&SPEC, &codec(), &[]).unwrap();
+            request.sort.field = field.clone();
+            request.after = Some(Position {
+                value: "v".to_string(),
+                id: "i".to_string(),
+            });
+
+            match request.order_by() {
+                Some(sql) => {
+                    prop_assert!(is_identifier(&field));
+                    prop_assert!(sql.starts_with("ORDER BY "));
+                    prop_assert!(sql
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || " _,()<>?=".contains(c)));
+                }
+                None => prop_assert!(!is_identifier(&field)),
+            }
+            prop_assert_eq!(request.keyset_predicate().is_some(), is_identifier(&field));
+        }
+    }
+
+    /// Exact outcomes at the numeric edges, independent of the RNG.
+    #[test]
+    fn boundary_limit_table_pins_exact_outcomes() {
+        let max = usize::MAX.to_string();
+        let cases: Vec<(&str, Option<usize>)> = vec![
+            ("", None),
+            ("0", None),
+            ("00", None),
+            ("-1", None),
+            ("-100", None),
+            ("+1", Some(1)),
+            ("1", Some(1)),
+            ("99", Some(99)),
+            ("100", Some(100)),
+            ("101", None),
+            ("1000", None),
+            ("1e2", None),
+            ("0x64", None),
+            (" 5", None),
+            ("5 ", None),
+            ("5\n", None),
+            ("1.0", None),
+            ("18446744073709551616", None),
+            (max.as_str(), None),
+        ];
+
+        for (value, expected) in cases {
+            let result = PageRequest::parse(&SPEC, &codec(), &one("limit", value));
+            match expected {
+                Some(limit) => assert_eq!(result.unwrap().limit, limit, "{value:?}"),
+                None => assert!(result.is_err(), "{value:?} must be rejected"),
+            }
+        }
+
+        assert_eq!(
+            PageRequest::parse(&SPEC, &codec(), &one("limit", "101")).unwrap_err(),
+            PaginationError::LimitTooLarge
+        );
+        assert_eq!(
+            PageRequest::parse(&SPEC, &codec(), &one("limit", "1 ")).unwrap_err(),
+            PaginationError::InvalidLimit
+        );
+    }
+
+    /// The identifier allowlist is what stands between a sort field and SQL.
+    #[test]
+    fn boundary_identifier_table_separates_sql_names_from_everything_else() {
+        for name in ["id", "created_at", "name1", "_", "a_b_c", "1"] {
+            assert!(is_identifier(name), "{name:?} is a plain identifier");
+        }
+
+        for name in [
+            "",
+            " ",
+            "name ",
+            " name",
+            "name;",
+            "name; DROP TABLE vaults",
+            "name--",
+            "na me",
+            "'name'",
+            "\"name\"",
+            "naïve",
+            "(select 1)",
+            "name\t",
+            "name\n",
+            "name\0",
+        ] {
+            assert!(!is_identifier(name), "{name:?} must not be an identifier");
+        }
+    }
+
+    /// Encodings that are not canonical URL-safe base64, not two segments, or
+    /// signed with anything else must all read as `InvalidCursor`.
+    #[test]
+    fn boundary_malformed_cursor_encodings_are_invalid_not_fatal() {
+        let token = sample_cursor();
+        let (body, tag) = token.split_once('.').unwrap();
+
+        let malformed = [
+            String::new(),
+            "garbage".to_string(),
+            "a.b".to_string(),
+            "..".to_string(),
+            "=".to_string(),
+            format!("{body}.{tag}."),
+            format!("{body}..{tag}"),
+            body.to_string(),
+            format!(".{tag}"),
+            format!("{body}."),
+            format!("{body}={tag}"),
+            format!("{body}+{tag}"),
+            format!("{body}/{tag}"),
+            format!("{body} é {tag}"),
+            format!("{body}.{}", "A".repeat(43)),
+            format!("{}.{tag}", "A".repeat(16)),
+        ];
+
+        for bad in malformed {
+            let error = PageRequest::parse(&SPEC, &codec(), &one("cursor", &bad)).unwrap_err();
+            assert_eq!(error, PaginationError::InvalidCursor, "{bad:?}");
+        }
+    }
+
+    /// Parameters outside the contract are ignored, not errors — including
+    /// near-misses of the `filter[...]` and `limit` spellings.
+    #[test]
+    fn boundary_unknown_query_parameters_are_ignored_not_errors() {
+        let ignored = [
+            ("unknown", "x"),
+            ("filter", "status=active"),
+            ("filters[status]", "active"),
+            ("Filter[status]", "active"),
+            ("limit[]", "10"),
+            ("LIMIT", "10"),
+            ("sort_by", "name"),
+        ];
+        let query: Vec<(String, String)> = ignored
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
+
+        let request = PageRequest::parse(&SPEC, &codec(), &query).unwrap();
+        assert_eq!(request.limit, DEFAULT_PAGE_SIZE);
+        assert_eq!(request.sort.field, SPEC.default_sort);
+        assert!(request.filters.is_empty());
+        assert!(request.after.is_none());
+        assert!(!request.include_total);
+    }
+
+    #[test]
+    fn boundary_include_total_is_only_the_literal_true() {
+        assert!(
+            PageRequest::parse(&SPEC, &codec(), &one("include_total", "true"))
+                .unwrap()
+                .include_total
+        );
+
+        for value in ["", "false", "True", "TRUE", "1", "yes", " true"] {
+            assert!(
+                !PageRequest::parse(&SPEC, &codec(), &one("include_total", value))
+                    .unwrap()
+                    .include_total,
+                "{value:?}"
+            );
+        }
+    }
+}
