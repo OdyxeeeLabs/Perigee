@@ -250,3 +250,174 @@ mod tests {
         }
     }
 }
+
+/// API-39: bounded property-based tests around the fee/amount arithmetic.
+///
+/// Amounts and basis-point rates are the other numeric boundary surface: `0`,
+/// `u64::MAX`, and every rate in between. These properties pin the invariants
+/// the module promises — round towards the user, never overflow, never let the
+/// minimum fee be bypassed — without enumerating inputs by hand.
+///
+/// ```text
+/// cargo test -p Perigee-core --lib boundary_
+/// PROPTEST_CASES=2000 cargo test -p Perigee-core --lib boundary_
+/// ```
+#[cfg(test)]
+mod boundary_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// `PROPTEST_CASES` wins (reproducible re-runs), then the `fuzz` feature,
+    /// then a default small enough for an ordinary `cargo test`.
+    fn boundary_cases() -> u32 {
+        std::env::var("PROPTEST_CASES")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(if cfg!(feature = "fuzz") { 2_000 } else { 256 })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(boundary_cases()))]
+
+        /// The floor and ceiling of `amount * bps / 10_000` bracket the exact
+        /// product, never exceed the amount, and differ by at most one.
+        #[test]
+        fn boundary_bps_scaling_brackets_the_exact_product(
+            amount in any::<u64>(),
+            bps in 0u64..=BPS_DENOMINATOR,
+        ) {
+            let floor = apply_bps_floor(amount, bps);
+            let ceil = apply_bps_ceil(amount, bps);
+            let exact = amount as u128 * bps as u128;
+
+            prop_assert!(floor <= ceil);
+            prop_assert!(ceil <= amount);
+            prop_assert!(ceil - floor <= 1);
+            prop_assert!(floor as u128 * BPS_DENOMINATOR as u128 <= exact);
+            prop_assert!(ceil as u128 * BPS_DENOMINATOR as u128 >= exact);
+        }
+
+        /// A 100% rate is the identity, including at `u64::MAX`.
+        #[test]
+        fn boundary_full_rate_returns_the_amount(amount in any::<u64>()) {
+            prop_assert_eq!(apply_bps_floor(amount, BPS_DENOMINATOR), amount);
+            prop_assert_eq!(apply_bps_ceil(amount, BPS_DENOMINATOR), amount);
+        }
+
+        /// Zero amount or zero rate costs nothing, whichever side asks.
+        #[test]
+        fn boundary_zero_inputs_cost_nothing(
+            amount in any::<u64>(),
+            bps in 0u64..=BPS_DENOMINATOR,
+        ) {
+            prop_assert_eq!(apply_bps_floor(0, bps), 0);
+            prop_assert_eq!(apply_bps_ceil(0, bps), 0);
+            prop_assert_eq!(apply_bps_floor(amount, 0), 0);
+            prop_assert_eq!(apply_bps_ceil(amount, 0), 0);
+        }
+
+        /// A larger amount never produces a smaller fee.
+        #[test]
+        fn boundary_fees_are_monotonic_in_amount(
+            amount in any::<u64>(),
+            delta in any::<u64>(),
+            bps in 0u64..=BPS_DENOMINATOR,
+        ) {
+            let larger = amount.saturating_add(delta);
+            prop_assert!(apply_bps_floor(amount, bps) <= apply_bps_floor(larger, bps));
+            prop_assert!(apply_bps_ceil(amount, bps) <= apply_bps_ceil(larger, bps));
+        }
+
+        /// The minimum fee always applies, and the protocol never charges more
+        /// than it owes for the same inputs.
+        #[test]
+        fn boundary_fees_respect_the_minimum_and_the_rounding_direction(
+            amount in any::<u64>(),
+            bps in 0u64..=BPS_DENOMINATOR,
+            min_fee in any::<u64>(),
+        ) {
+            let charged = fee_charged(amount, bps, min_fee);
+            let owed = fee_owed(amount, bps, min_fee);
+
+            prop_assert!(charged >= min_fee);
+            prop_assert!(owed >= min_fee);
+            prop_assert!(charged <= owed);
+            prop_assert!(owed - charged <= 1);
+        }
+
+        /// A ratio never reads above 100% and never divides by zero.
+        #[test]
+        fn boundary_ratio_stays_within_one_hundred_percent(
+            numerator in any::<u64>(),
+            denominator in any::<u64>(),
+        ) {
+            prop_assert!(ratio_to_bps(numerator, denominator) <= BPS_DENOMINATOR);
+        }
+
+        /// Decimal conversion accepts exactly the finite, non-negative values
+        /// that fit in `u64` after scaling, and rejects everything else.
+        #[test]
+        fn boundary_decimal_conversion_agrees_with_its_preconditions(value in any::<f64>()) {
+            let converted = decimal_to_bps(value);
+            let representable = value.is_finite()
+                && value >= 0.0
+                && value * BPS_DENOMINATOR as f64 <= u64::MAX as f64;
+
+            prop_assert_eq!(converted.is_some(), representable);
+        }
+    }
+
+    /// Exact values at the edges of the types, independent of the RNG.
+    #[test]
+    fn boundary_amount_table_pins_exact_rounding() {
+        let cases: &[(u64, u64, u64, u64)] = &[
+            // amount, bps, floor, ceil
+            (0, BPS_DENOMINATOR, 0, 0),
+            (0, 0, 0, 0),
+            (1, 5_000, 0, 1),
+            (1, 9_999, 0, 1),
+            (2, 5_000, 1, 1),
+            (9_999, 1, 0, 1),
+            (10_000, 1, 1, 1),
+            (u64::MAX, 0, 0, 0),
+            (u64::MAX, BPS_DENOMINATOR, u64::MAX, u64::MAX),
+            (
+                u64::MAX,
+                1,
+                u64::MAX / BPS_DENOMINATOR,
+                u64::MAX / BPS_DENOMINATOR + 1,
+            ),
+            (u64::MAX, 5_000, u64::MAX / 2, u64::MAX / 2 + 1),
+        ];
+
+        for &(amount, bps, expected_floor, expected_ceil) in cases {
+            assert_eq!(
+                apply_bps_floor(amount, bps),
+                expected_floor,
+                "floor for {amount} at {bps} bps"
+            );
+            assert_eq!(
+                apply_bps_ceil(amount, bps),
+                expected_ceil,
+                "ceil for {amount} at {bps} bps"
+            );
+        }
+
+        assert_eq!(fee_charged(1, 5_000, u64::MAX), u64::MAX);
+        assert_eq!(fee_owed(1, 5_000, u64::MAX), u64::MAX);
+    }
+
+    #[test]
+    fn boundary_decimal_conversion_edges() {
+        assert_eq!(decimal_to_bps(0.0), Some(0));
+        assert_eq!(decimal_to_bps(-0.0), Some(0));
+        assert_eq!(decimal_to_bps(f64::MIN_POSITIVE), Some(0));
+        assert_eq!(decimal_to_bps(1.0), Some(BPS_DENOMINATOR));
+        assert_eq!(decimal_to_bps(1.1), Some(11_000));
+        assert_eq!(decimal_to_bps(f64::MAX), None);
+        assert_eq!(decimal_to_bps(-1.0), None);
+        assert_eq!(decimal_to_bps(f64::NAN), None);
+        assert_eq!(decimal_to_bps(f64::INFINITY), None);
+        assert_eq!(decimal_to_bps(f64::NEG_INFINITY), None);
+    }
+}
