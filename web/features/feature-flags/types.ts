@@ -1,28 +1,46 @@
 import { FEATURE_FLAGS } from "./constants";
 
 export type FeatureFlag =
-  (typeof FEATURE_FLAGS)[keyof typeof FEATURE_FLAGS];
+  | (typeof FEATURE_FLAGS)[keyof typeof FEATURE_FLAGS]
+  | (string & {});
 
-export type FeatureFlagValue = boolean | number | string;
+export type FeatureFlagValue =
+  | boolean
+  | number
+  | string
+  | null
+  | FeatureFlagValue[]
+  | { [key: string]: FeatureFlagValue };
 
 export type FeatureFlagTargetAttribute =
   | "userId"
   | "walletAddress"
   | "country"
-  | "betaGroup";
+  | "betaGroup"
+  | "walletBalance"
+  | "vaultCount"
+  | "segment"
+  | (string & {});
 
 export interface FeatureFlagEvaluationContext {
   userId?: string;
   walletAddress?: string;
   country?: string;
   betaGroups?: string[];
+  segments?: string[];
+  walletBalance?: number;
+  vaultCount?: number;
+  attributes?: Record<string, FeatureFlagValue>;
 }
 
 export interface FeatureFlagTargetingRule {
   attribute: FeatureFlagTargetAttribute;
-  values?: string[];
+  values?: FeatureFlagValue[];
   percentage?: number;
   variant?: string;
+  segment?: string;
+  operator?: "equals" | "gte" | "gt" | "lte" | "lt";
+  value?: FeatureFlagValue;
 }
 
 export interface FeatureFlagEvaluation {
@@ -37,6 +55,8 @@ export interface FeatureFlagDefinition {
   key: FeatureFlag;
 
   enabled: boolean;
+
+  defaultValue?: FeatureFlagValue;
 
   description?: string;
 
@@ -63,4 +83,6 @@ export interface FeatureFlagProviderConfig {
   apiSource?: FeatureFlagApiSource;
   /** Additional env-var prefix to look for (default: "NEXT_PUBLIC_FEATURE_FLAG_"). */
   envPrefix?: string;
+  /** Development-only local overrides. These never affect backend evaluations. */
+  localOverrides?: Record<string, boolean>;
 }

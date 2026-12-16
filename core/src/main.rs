@@ -20,6 +20,7 @@ mod db;
 mod error_codes;
 mod errors;
 mod fee;
+mod feature_flags;
 
 mod billing_service {
     pub use crate::fee::service::*;
@@ -3195,6 +3196,12 @@ async fn main() {
         .await
         .expect("Failed to initialize database");
     tracing::info!("Database migrations completed");
+    let feature_flag_registry =
+        Arc::new(feature_flags::FeatureFlagRegistry::new(db_pool.inner().clone()));
+    feature_flag_registry
+        .initialize()
+        .await
+        .unwrap_or_else(|error| panic!("Failed to initialize feature flag registry: {error}"));
 
     // Initialize typed DB schema for the managers, vaults, and reconciliation records.
     let db_schema = db::schema::TypedSchema::new(std::sync::Arc::new(db_pool.clone()));
@@ -3555,6 +3562,14 @@ async fn main() {
             "/admin/log-levels/:module",
             axum::routing::delete(remove_log_level),
         )
+        .route(
+            "/admin/feature-flags/:key",
+            axum::routing::put(feature_flags::update_handler),
+        )
+        .route(
+            "/admin/feature-flags/audit",
+            get(feature_flags::audit_handler),
+        )
         // Vault records with tenant-scoped access (API-37)
         .route("/vaults", get(vault_store::list_vaults_handler).post(vault_store::create_vault_handler))
         .route(
@@ -3633,7 +3648,8 @@ async fn main() {
         .layer(Extension(vault_bulk_metadata))
         .layer(Extension(agent_health_summary))
         .layer(Extension(strategy_simulation))
-        .layer(Extension(notification_service));
+        .layer(Extension(notification_service))
+        .layer(Extension(Arc::clone(&feature_flag_registry)));
 
     // Routes authenticated with `X-API-Key` instead of a wallet session (API-38).
     let integration_routes = Router::new()
@@ -3703,6 +3719,17 @@ async fn main() {
         )
         .route_layer(axum::middleware::from_fn(auth::auth_middleware));
 
+    let feature_flag_routes = Router::new()
+        .route(
+            "/feature-flags",
+            get(feature_flags::definitions_handler),
+        )
+        .route(
+            "/feature-flags/evaluate",
+            post(feature_flags::evaluate_handler),
+        )
+        .layer(Extension(Arc::clone(&feature_flag_registry)));
+
     let protected_v2 = Router::new()
         .route(
             "/v2/vaults",
@@ -3758,7 +3785,8 @@ async fn main() {
     let api_routes = Router::new()
         .merge(public_routes)
         .merge(protected)
-        .merge(integration_routes);
+        .merge(integration_routes)
+        .merge(feature_flag_routes);
 
     let app = Router::new()
         .merge(SwaggerUi::new("/swagger-ui").url("/api-docs/openapi.json", ApiDoc::openapi()))
