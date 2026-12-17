@@ -67,7 +67,9 @@ pub struct VersionNegotiator {
 
 impl Default for VersionNegotiator {
     fn default() -> Self {
-        Self { default_version: ApiVersion::V1 }
+        Self {
+            default_version: ApiVersion::V1,
+        }
     }
 }
 
@@ -116,7 +118,11 @@ impl VersionNegotiator {
         let segment = trimmed.split('/').next().unwrap_or("");
         if ApiVersion::parse(segment).is_some() {
             let rest = &trimmed[segment.len()..];
-            if rest.is_empty() { "/" } else { rest }
+            if rest.is_empty() {
+                "/"
+            } else {
+                rest
+            }
         } else {
             path
         }
@@ -211,14 +217,14 @@ impl VersionRouter {
         body: &[u8],
     ) -> DispatchResult {
         let version = self.negotiator.negotiate(path, accept_version_header);
-        let deprecation_headers = self
-            .deprecation_registry
-            .get(&version)
-            .map(|p| DeprecationHeaders {
-                sunset: p.sunset_header_value(),
-                deprecation: p.deprecation_header_value(),
-                link: format!("<{}>; rel=\"successor-version\"", p.migration_guide_url),
-            });
+        let deprecation_headers =
+            self.deprecation_registry
+                .get(&version)
+                .map(|p| DeprecationHeaders {
+                    sunset: p.sunset_header_value(),
+                    deprecation: p.deprecation_header_value(),
+                    link: format!("<{}>; rel=\"successor-version\"", p.migration_guide_url),
+                });
 
         let response = self
             .handlers
@@ -280,11 +286,7 @@ pub trait CompatibilityTest {
     fn run_all(&self) -> Vec<(String, String)> {
         self.case_names()
             .iter()
-            .filter_map(|name| {
-                self.run_case(name)
-                    .err()
-                    .map(|e| (name.to_string(), e))
-            })
+            .filter_map(|name| self.run_case(name).err().map(|e| (name.to_string(), e)))
             .collect()
     }
 }
@@ -308,16 +310,36 @@ mod tests {
     #[test]
     fn negotiate_falls_back_to_header_when_no_prefix() {
         let n = VersionNegotiator::default();
-        assert_eq!(
-            n.negotiate("/vaults", Some("v2")),
-            ApiVersion::V2
-        );
+        assert_eq!(n.negotiate("/vaults", Some("v2")), ApiVersion::V2);
     }
 
     #[test]
     fn negotiate_falls_back_to_default_when_no_signal() {
         let n = VersionNegotiator::new(ApiVersion::V2);
         assert_eq!(n.negotiate("/vaults", None), ApiVersion::V2);
+    }
+
+    #[test]
+    fn missing_explicit_version_uses_configured_default_deterministically() {
+        let default_negotiator = VersionNegotiator::default();
+        assert_eq!(
+            default_negotiator.negotiate("/vaults", None),
+            ApiVersion::V1
+        );
+
+        let v2_negotiator = VersionNegotiator::new(ApiVersion::V2);
+        assert_eq!(v2_negotiator.negotiate("/vaults", None), ApiVersion::V2);
+        assert_eq!(v2_negotiator.negotiate("/vaults", Some("")), ApiVersion::V2);
+        assert_eq!(
+            v2_negotiator.negotiate("/vaults", Some("unsupported")),
+            ApiVersion::V2
+        );
+
+        let mut router = VersionRouter::new();
+        router.on_version(ApiVersion::V1, Box::new(|_| b"v1-response".to_vec()));
+        let result = router.dispatch("/vaults", None, b"");
+        assert_eq!(result.version, ApiVersion::V1);
+        assert_eq!(result.response, b"v1-response");
     }
 
     #[test]
