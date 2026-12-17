@@ -192,15 +192,6 @@ pub async fn request_cancellation_middleware(mut request: Request, next: Next) -
     response
 }
 
-pub async fn correlation_id_middleware(request: Request, next: Next) -> Response {
-    let correlation_id = request
-        .headers()
-        .get(CORRELATION_ID_HEADER)
-        .and_then(|h| h.to_str().ok())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| Uuid::new_v4().to_string());
-
 pub async fn correlation_id_middleware(mut request: Request, next: Next) -> Response {
     let incoming_request_id = normalized_id(request.headers().get(REQUEST_ID_HEADER));
     let incoming_correlation_id = normalized_id(request.headers().get(CORRELATION_ID_HEADER));
@@ -227,13 +218,6 @@ pub async fn correlation_id_middleware(mut request: Request, next: Next) -> Resp
     request.headers_mut().insert(
         HeaderName::from_static(REQUEST_ID_HEADER),
         response_header(&request_id),
-        HeaderValue::from_str(&correlation_id)
-            .unwrap_or_else(|_| HeaderValue::from_static("invalid-correlation-id")),
-    );
-    request.headers_mut().insert(
-        HeaderName::from_static(REQUEST_ID_HEADER),
-        HeaderValue::from_str(&request_id)
-            .unwrap_or_else(|_| HeaderValue::from_static("invalid-request-id")),
     );
     request.extensions_mut().insert(RequestContext {
         request_id: request_id.clone(),
@@ -263,13 +247,6 @@ pub async fn correlation_id_middleware(mut request: Request, next: Next) -> Resp
     response.headers_mut().insert(
         HeaderName::from_static(REQUEST_ID_HEADER),
         response_header(&request_id),
-        HeaderValue::from_str(&correlation_id)
-            .unwrap_or_else(|_| HeaderValue::from_static("invalid-correlation-id")),
-    );
-    response.headers_mut().insert(
-        HeaderName::from_static(REQUEST_ID_HEADER),
-        HeaderValue::from_str(&request_id)
-            .unwrap_or_else(|_| HeaderValue::from_static("invalid-request-id")),
     );
 
     response
@@ -422,14 +399,9 @@ pub async fn method_not_allowed_middleware(request: Request, next: Next) -> Resp
             path = %path,
             "Method not allowed"
         );
-        let body = Json(serde_json::json!({
-            "error": "METHOD_NOT_ALLOWED",
-            "message": format!("Method {} is not allowed for {}", method, path)
-        }));
-        return (StatusCode::METHOD_NOT_ALLOWED, body).into_response();
         let body = Json(ErrorResponse::from_error_code(
             ErrorCode::MethodNotAllowed,
-            format!("Method {} is not allowed for {}", method, uri.path()),
+            format!("Method {} is not allowed for {}", method, path),
         ));
         let mut normalized = (StatusCode::METHOD_NOT_ALLOWED, body).into_response();
         for (name, value) in response.headers() {
@@ -978,7 +950,6 @@ pub async fn api_version_middleware(request: Request, next: Next) -> Response {
         .unwrap_or_else(|| DEFAULT_API_VERSION.to_string());
 
     if !is_supported_version(&version) {
-    if !is_supported {
         let safe_version = version.chars().take(64).collect::<String>();
         tracing::warn!(
             version = %safe_version,
@@ -989,11 +960,6 @@ pub async fn api_version_middleware(request: Request, next: Next) -> Response {
             axum::http::StatusCode::NOT_ACCEPTABLE,
             "UNSUPPORTED_API_VERSION",
             format!(
-
-        let body = Json(serde_json::json!({
-            "code": ErrorCode::UnsupportedApiVersion.as_str(),
-            "error": ErrorCode::UnsupportedApiVersion.as_str(),
-            "message": format!(
                 "API version '{}' is not supported. Supported versions: {}",
                 version,
                 SUPPORTED_API_VERSIONS.join(", ")
@@ -1234,5 +1200,78 @@ mod body_size_and_cors_tests {
         assert_eq!(config.origins_for("/unconfigured")[0], "https://global.example.com");
         // Empty global allowlist falls back to nothing (layer uses Allow-Any).
         assert!(CorsConfig::new(vec![], false).origins_for("/anything").is_empty());
+    }
+}
+
+// Regression test for Proposal A21 (closes #954):
+// A client-supplied x-request-id must be echoed back unchanged in the response.
+// Generated identifiers (no header supplied) remain covered by the existing
+// generated-UUID path.
+#[cfg(test)]
+mod correlation_id_middleware_tests {
+    use super::*;
+    use axum::{
+        body::Body,
+        http::{Request, StatusCode},
+        routing::get,
+        Router,
+    };
+    use tower::ServiceExt;
+
+    fn test_app() -> Router {
+        Router::new()
+            .route("/health", get(|| async { "ok" }))
+            .layer(axum::middleware::from_fn(correlation_id_middleware))
+    }
+
+    /// A valid x-request-id supplied by the client must appear verbatim in the
+    /// response x-request-id header (Proposal A21, closes #954).
+    #[tokio::test]
+    async fn forwarded_request_id_is_echoed_in_response() {
+        let app = test_app();
+        let supplied_id = "my-trace-abc123";
+        let req = Request::builder()
+            .uri("/health")
+            .header(REQUEST_ID_HEADER, supplied_id)
+            .body(Body::empty())
+            .unwrap();
+
+        let res = app.oneshot(req).await.unwrap();
+
+        assert_eq!(res.status(), StatusCode::OK);
+        let echoed = res
+            .headers()
+            .get(REQUEST_ID_HEADER)
+            .expect("x-request-id must be present in the response")
+            .to_str()
+            .expect("x-request-id must be valid ASCII");
+        assert_eq!(
+            echoed, supplied_id,
+            "middleware must echo the client-supplied x-request-id unchanged"
+        );
+    }
+
+    /// When no x-request-id is provided, the middleware must generate one and
+    /// include it in the response (existing generated-identifier behaviour).
+    #[tokio::test]
+    async fn generated_request_id_is_present_when_none_supplied() {
+        let app = test_app();
+        let req = Request::builder()
+            .uri("/health")
+            .body(Body::empty())
+            .unwrap();
+
+        let res = app.oneshot(req).await.unwrap();
+
+        assert_eq!(res.status(), StatusCode::OK);
+        let generated = res
+            .headers()
+            .get(REQUEST_ID_HEADER)
+            .expect("x-request-id must be generated when absent from the request")
+            .to_str()
+            .expect("generated x-request-id must be valid ASCII");
+        assert!(!generated.is_empty(), "generated x-request-id must not be empty");
+        // A generated id is a UUID — 36 chars with hyphens.
+        assert_eq!(generated.len(), 36, "generated x-request-id should be a UUID");
     }
 }
