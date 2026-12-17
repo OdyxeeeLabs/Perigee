@@ -47,3 +47,31 @@ test("rejects invalid rollout and variant configuration", () => {
   assert.equal(isValidFeatureFlagDefinition(flag({ targeting: [{ attribute: "userId", percentage: 101 }] })), false);
   assert.equal(isValidFeatureFlagDefinition(flag({ variants: { a: "A" }, defaultVariant: "b" })), false);
 });
+
+test("supports segments, numeric custom attributes, and JSON variants", () => {
+  const definition = flag({
+    enabled: true,
+    variants: { standard: { layout: "classic" }, enterprise: { layout: "compact" } },
+    defaultVariant: "standard",
+    targeting: [
+      { attribute: "segment", segment: "enterprise", variant: "enterprise" },
+      { attribute: "walletBalance", operator: "gte", value: 100, variant: "enterprise" },
+    ],
+  });
+  assert.deepEqual(
+    evaluateFeatureFlag(definition, { segments: ["enterprise"] }).value,
+    { layout: "compact" },
+  );
+  assert.deepEqual(
+    evaluateFeatureFlag(definition, { walletBalance: 120 }).value,
+    { layout: "compact" },
+  );
+  assert.deepEqual(
+    evaluateFeatureFlag(definition, { walletBalance: 99 }).value,
+    { layout: "classic" },
+  );
+  assert.deepEqual(
+    evaluateFeatureFlag(flag({ defaultValue: { maxVaults: 5 } })).value,
+    { maxVaults: 5 },
+  );
+});

@@ -17,6 +17,11 @@ import type {
   FeatureFlagProviderConfig,
 } from "./types";
 
+function isSafeFlagKey(key: string): boolean {
+  return /^[A-Za-z0-9._-]{1,128}$/.test(key) &&
+    !["__proto__", "constructor", "prototype"].includes(key);
+}
+
 function readEnvFlags(
   prefix: string,
 ): Partial<FeatureFlagMap> {
@@ -47,6 +52,7 @@ function readEnvFlags(
 class FeatureFlagService {
   private flags: FeatureFlagMap;
   private definitions: Record<FeatureFlag, FeatureFlagDefinition>;
+  private localOverrides: Record<string, boolean> = {};
   private pollTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor() {
@@ -67,6 +73,15 @@ class FeatureFlagService {
     flag: FeatureFlag,
     context: FeatureFlagEvaluationContext = {},
   ): FeatureFlagEvaluation {
+    if (!isSafeFlagKey(flag)) {
+      return {
+        key: flag,
+        enabled: DEFAULT_FLAG_VALUE,
+        value: DEFAULT_FLAG_VALUE,
+        variant: null,
+        reason: "fallback",
+      };
+    }
     const definition = this.definitions[flag];
     if (!definition) {
       return {
@@ -81,6 +96,7 @@ class FeatureFlagService {
   }
 
   getDefinition(flag: FeatureFlag): FeatureFlagDefinition | undefined {
+    if (!isSafeFlagKey(flag)) return undefined;
     const definition = this.definitions[flag];
     return definition
       ? {
@@ -97,13 +113,11 @@ class FeatureFlagService {
   }
 
   enable(flag: FeatureFlag): void {
-    this.flags[flag] = true;
-    if (this.definitions[flag]) this.definitions[flag].enabled = true;
+    this.set(flag, true);
   }
 
   disable(flag: FeatureFlag): void {
-    this.flags[flag] = false;
-    if (this.definitions[flag]) this.definitions[flag].enabled = false;
+    this.set(flag, false);
   }
 
   toggle(flag: FeatureFlag): void {
@@ -111,8 +125,15 @@ class FeatureFlagService {
   }
 
   set(flag: FeatureFlag, enabled: boolean): void {
+    if (!isSafeFlagKey(flag)) {
+      throw new Error(`Invalid feature flag key: ${flag}`);
+    }
     this.flags[flag] = enabled;
-    if (this.definitions[flag]) this.definitions[flag].enabled = enabled;
+    if (this.definitions[flag]) {
+      this.definitions[flag].enabled = enabled;
+    } else {
+      this.definitions[flag] = { key: flag, enabled };
+    }
   }
 
   reset(): void {
@@ -143,6 +164,13 @@ class FeatureFlagService {
     }
   }
 
+  applyLocalOverrides(overrides: Record<string, boolean>): void {
+    if (typeof process !== "undefined" && process.env.NODE_ENV === "production") return;
+    for (const [key, enabled] of Object.entries(overrides)) {
+      this.set(key, enabled);
+    }
+  }
+
   async fetchFromApi(
     source: FeatureFlagApiSource,
   ): Promise<void> {
@@ -170,14 +198,20 @@ class FeatureFlagService {
         for (const [key, value] of Object.entries(
           data as Record<string, unknown>,
         )) {
-          if (!(key in this.flags)) continue;
+          if (!isSafeFlagKey(key)) continue;
           if (typeof value === "boolean") {
+            if (!this.definitions[key]) {
+              this.definitions[key] = { key, enabled: value };
+            }
             this.set(key as FeatureFlag, value);
             continue;
           }
           if (!value || typeof value !== "object" || Array.isArray(value)) continue;
           const candidate = {
-            ...this.definitions[key as FeatureFlag],
+            ...(this.definitions[key as FeatureFlag] ?? {
+              key,
+              enabled: false,
+            }),
             ...(value as Partial<FeatureFlagDefinition>),
             key: key as FeatureFlag,
           };
@@ -187,6 +221,7 @@ class FeatureFlagService {
           }
         }
       }
+      this.applyLocalOverrides(this.localOverrides);
     } catch {
       // Silently ignore — flags retain their previous state
     } finally {
@@ -217,6 +252,7 @@ class FeatureFlagService {
     config?: FeatureFlagProviderConfig,
   ): Promise<void> {
     this.reset();
+    this.localOverrides = config?.localOverrides ?? {};
 
     this.applyEnvOverrides(config?.envPrefix);
 
@@ -224,6 +260,7 @@ class FeatureFlagService {
       await this.fetchFromApi(config.apiSource);
       this.startPolling(config.apiSource);
     }
+    this.applyLocalOverrides(this.localOverrides);
   }
 }
 

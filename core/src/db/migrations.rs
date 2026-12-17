@@ -86,9 +86,16 @@ pub const MIGRATIONS: &[Migration] = &[
         down_sql: include_str!("../../migrations/011_create_vault_metadata_table.down.sql"),
     },
     Migration {
-        version: 8,
+        version: 12,
         name: "create_fee_reconciliation_reports",
         sql: include_str!("../../migrations/008_create_fee_reconciliation_reports.sql"),
+        down_sql: include_str!("../../migrations/008_create_fee_reconciliation_reports.down.sql"),
+    },
+    Migration {
+        version: 13,
+        name: "create_feature_flag_tables",
+        sql: include_str!("../../migrations/013_create_feature_flag_tables.sql"),
+        down_sql: include_str!("../../migrations/013_create_feature_flag_tables.down.sql"),
     },
 ];
 
