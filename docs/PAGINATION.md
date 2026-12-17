@@ -34,8 +34,16 @@ are never skipped or repeated between pages.
 
 ## Errors
 
-`invalid_limit`, `limit_too_large`, `invalid_sort`, `invalid_filter`, `invalid_cursor`
-and `cursor_mismatch`, all `400`.
+All pagination errors return HTTP `400`. The `code` field in the response body is one of:
+
+| Code | Trigger |
+| --- | --- |
+| `invalid_limit` | `limit` is not a whole number, is zero, or is negative. |
+| `limit_too_large` | `limit` exceeds the maximum of 100. |
+| `invalid_sort` | `sort` field is not on the endpoint's allowlist. |
+| `invalid_filter` | `filter[name]` key is not on the endpoint's allowlist. |
+| `invalid_cursor` | `cursor` is malformed, undecodable, or has a bad signature. |
+| `cursor_mismatch` | `cursor` was issued for a different `sort` or `filter` combination. |
 
 ## Endpoints
 
