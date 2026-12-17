@@ -9,12 +9,27 @@
 
 use std::{
     collections::HashMap,
-    sync::Arc,
+    future::Future,
+    pin::Pin,
+    sync::{Arc, Mutex},
+    task::{Context, Poll},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use axum::{
+    body::Body,
+    extract::{MatchedPath, Request},
+    http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode},
+    response::{IntoResponse, Response},
+    Json,
+};
+use redis::Commands;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tokio::sync::RwLock;
+use tower::{Layer, Service};
+
+use crate::error_codes::{ErrorCode, ErrorResponse};
 
 // ── Header name constants ────────────────────────────────────────────────────
 
@@ -133,7 +148,10 @@ impl RateLimitResult {
                 HEADER_RATELIMIT_REMAINING.to_string(),
                 self.remaining.to_string(),
             ),
-            (HEADER_RATELIMIT_RESET.to_string(), self.reset_at.to_string()),
+            (
+                HEADER_RATELIMIT_RESET.to_string(),
+                self.reset_at.to_string(),
+            ),
         ]
     }
 }
@@ -154,28 +172,9 @@ pub trait RateLimiter: Send + Sync {
 
 struct BucketState {
     tokens: f64,
-    last_refill: Instant,
+    last_refill_secs: u64,
     window_start: u64, // Unix epoch seconds
-use std::collections::HashMap;
-use std::future::Future;
-use std::pin::Pin;
-use std::sync::{Arc, Mutex};
-use std::task::{Context, Poll};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-use axum::{
-    body::Body,
-    extract::{MatchedPath, Request},
-    http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode},
-    response::{IntoResponse, Response},
-    Json,
-};
-use redis::Commands;
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use tower::{Layer, Service};
-
-use crate::error_codes::{ErrorCode, ErrorResponse};
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TokenBucket {
@@ -225,29 +224,44 @@ impl Default for TokenBucketRateLimiter {
     }
 }
 
-impl RateLimiter for TokenBucketRateLimiter {
-    fn check(&self, key: &RateLimitKey, policy: &RateLimitPolicy) -> RateLimitResult {
-        // Use blocking read on the async RwLock via try_read; fall back to a
-        // new bucket when lock is contended (simple non-blocking path).
+impl TokenBucketRateLimiter {
+    fn check_at(
+        &self,
+        key: &RateLimitKey,
+        policy: &RateLimitPolicy,
+        now_secs: u64,
+    ) -> RateLimitResult {
         let cache_key = key.cache_key();
         let capacity = policy.capacity() as f64;
         let refill_rate = policy.requests_per_window as f64 / policy.window_secs as f64;
 
         let mut buckets = self.buckets.blocking_write();
-        let now_secs = Self::now_secs();
+
+        if let Some(bucket) = buckets.get(&cache_key) {
+            let reset_at = bucket.window_start.saturating_add(policy.window_secs);
+            if now_secs >= reset_at {
+                buckets.insert(
+                    cache_key.clone(),
+                    BucketState {
+                        tokens: capacity,
+                        last_refill_secs: now_secs,
+                        window_start: now_secs,
+                    },
+                );
+            }
+        }
 
         let bucket = buckets.entry(cache_key).or_insert_with(|| BucketState {
             tokens: capacity,
-            last_refill: Instant::now(),
+            last_refill_secs: now_secs,
             window_start: now_secs,
         });
 
-        // Refill tokens based on elapsed time.
-        let elapsed = bucket.last_refill.elapsed().as_secs_f64();
+        let elapsed = now_secs.saturating_sub(bucket.last_refill_secs) as f64;
         bucket.tokens = (bucket.tokens + elapsed * refill_rate).min(capacity);
-        bucket.last_refill = Instant::now();
+        bucket.last_refill_secs = now_secs;
 
-        let reset_at = bucket.window_start + policy.window_secs;
+        let reset_at = bucket.window_start.saturating_add(policy.window_secs);
 
         if bucket.tokens >= 1.0 {
             bucket.tokens -= 1.0;
@@ -258,25 +272,6 @@ impl RateLimiter for TokenBucketRateLimiter {
                 remaining,
                 reset_at,
             }
-            tokens: max_tokens,
-            max_tokens,
-            refill_rate,
-            last_refill: Self::now(),
-        }
-    }
-
-    fn now() -> f64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs_f64()
-    }
-
-    pub fn try_consume(&mut self, tokens: f64) -> bool {
-        self.refill();
-        if self.tokens >= tokens {
-            self.tokens -= tokens;
-            true
         } else {
             RateLimitResult {
                 allowed: false,
@@ -285,6 +280,12 @@ impl RateLimiter for TokenBucketRateLimiter {
                 reset_at,
             }
         }
+    }
+}
+
+impl RateLimiter for TokenBucketRateLimiter {
+    fn check(&self, key: &RateLimitKey, policy: &RateLimitPolicy) -> RateLimitResult {
+        self.check_at(key, policy, Self::now_secs())
     }
 
     fn update_rule(&self, tier: RateLimitTier, policy: RateLimitPolicy) {
@@ -400,6 +401,37 @@ pub async fn admin_update_rate_limit_rule(
                 success: true,
                 message: format!("Updated tier-default policy for {:?}", body.tier),
             })
+        }
+    }
+}
+
+impl TokenBucket {
+    pub fn new(max_tokens: f64, refill_rate: f64) -> Self {
+        Self {
+            tokens: max_tokens,
+            max_tokens,
+            refill_rate,
+            last_refill: Self::now(),
+        }
+    }
+
+    fn now() -> f64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs_f64()
+    }
+
+    pub fn try_consume(&mut self, tokens: f64) -> bool {
+        self.refill();
+        if self.tokens >= tokens {
+            self.tokens -= tokens;
+            true
+        } else {
+            false
+        }
+    }
+
     fn is_stale(&self, max_age: Duration) -> bool {
         Self::now() - self.last_refill >= max_age.as_secs_f64()
     }
@@ -466,7 +498,8 @@ pub struct AgentRateLimiter {
 
 impl AgentRateLimiter {
     pub fn new(default_max: f64, default_refill_rate: f64) -> Self {
-        let url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379".to_string());
+        let url =
+            std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379".to_string());
         let redis_client = redis::Client::open(url).ok();
         Self {
             redis_client,
@@ -558,8 +591,7 @@ impl RedisRateLimiter {
 impl RateLimiter for RedisRateLimiter {
     fn check(&self, key: &RateLimitKey, policy: &RateLimitPolicy) -> RateLimitResult {
         tokio::task::block_in_place(|| {
-            tokio::runtime::Handle::current()
-                .block_on(self.check_async(key, policy))
+            tokio::runtime::Handle::current().block_on(self.check_async(key, policy))
         })
     }
 
@@ -569,7 +601,7 @@ impl RateLimiter for RedisRateLimiter {
     }
 }
 
-// ── Tests ────────────────────────────────────────────────────────────────────
+impl AgentRateLimiter {
     pub fn try_acquire(&mut self, agent_id: &str, tokens: f64) -> bool {
         let default_max = self.default_max;
         let default_refill_rate = self.default_refill_rate;
@@ -577,13 +609,16 @@ impl RateLimiter for RedisRateLimiter {
         if let Some(client) = &self.redis_client {
             if let Ok(mut con) = client.get_connection() {
                 let key = format!("ratelimit:agent:{}", agent_id);
-                let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64();
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs_f64();
                 let ttl = if default_refill_rate > 0.0 {
                     (default_max / default_refill_rate).ceil() as usize * 2
                 } else {
                     3600
                 };
-                
+
                 let script = redis::Script::new(TOKEN_BUCKET_LUA);
                 let result: redis::RedisResult<(i32, String)> = script
                     .key(&key)
@@ -729,7 +764,8 @@ impl RateLimitConfig {
     }
 
     pub fn with_endpoint(mut self, route: impl Into<String>, limit: EndpointRateLimit) -> Self {
-        self.endpoints.insert(normalize_endpoint(&route.into()), limit);
+        self.endpoints
+            .insert(normalize_endpoint(&route.into()), limit);
         self
     }
 
@@ -795,7 +831,10 @@ fn parse_endpoint_limits(
                 )
             };
 
-            Some((route, EndpointRateLimit::new(requests, Duration::from_secs(window))))
+            Some((
+                route,
+                EndpointRateLimit::new(requests, Duration::from_secs(window)),
+            ))
         })
         .collect()
 }
@@ -844,8 +883,7 @@ pub fn identify_client(headers: &HeaderMap) -> String {
         if let Some((scheme, token)) = value.split_once(' ') {
             let token = token.trim();
             if !token.is_empty()
-                && (scheme.eq_ignore_ascii_case("apikey")
-                    || scheme.eq_ignore_ascii_case("bearer"))
+                && (scheme.eq_ignore_ascii_case("apikey") || scheme.eq_ignore_ascii_case("bearer"))
             {
                 return token.to_string();
             }
@@ -899,7 +937,8 @@ impl Default for ApiRateLimiter {
 
 impl ApiRateLimiter {
     pub fn new(config: RateLimitConfig) -> Self {
-        let url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379".to_string());
+        let url =
+            std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379".to_string());
         let redis_client = redis::Client::open(url).ok();
         Self {
             redis_client,
@@ -950,9 +989,12 @@ impl ApiRateLimiter {
             if let Ok(mut con) = client.get_connection() {
                 used_redis = true;
                 let key = format!("ratelimit:api:{}:{}", bucket_id, normalized_endpoint);
-                let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64();
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs_f64();
                 let ttl = policy.window.as_secs() * 2;
-                
+
                 let script = redis::Script::new(TOKEN_BUCKET_LUA);
                 let result: redis::RedisResult<(i32, String)> = script
                     .key(&key)
@@ -1003,9 +1045,9 @@ impl ApiRateLimiter {
                     };
                 }
             }
-            let bucket = buckets.entry(key).or_insert_with(|| {
-                TokenBucket::new(max_req, refill)
-            });
+            let bucket = buckets
+                .entry(key)
+                .or_insert_with(|| TokenBucket::new(max_req, refill));
             allowed = bucket.try_consume(1.0);
             remaining = bucket.available().floor().max(0.0) as u64;
             bucket_refill_rate = bucket.refill_rate;
@@ -1206,6 +1248,49 @@ mod tests {
     }
 
     #[test]
+    fn test_reset_boundary_starts_fresh_window() {
+        let limiter = TokenBucketRateLimiter::new();
+        let key = RateLimitKey::ApiKey("boundary-client".to_string());
+        let policy = RateLimitPolicy::new(1, 60, 0);
+        let start = 1_700_000_000;
+
+        assert!(limiter.check_at(&key, &policy, start).allowed);
+
+        let denied = limiter.check_at(&key, &policy, start + 59);
+        assert!(!denied.allowed);
+        assert_eq!(denied.reset_at, start + 60);
+
+        let fresh = limiter.check_at(&key, &policy, start + 60);
+        assert!(fresh.allowed);
+        assert_eq!(fresh.reset_at, start + 120);
+
+        assert!(!limiter.check_at(&key, &policy, start + 60).allowed);
+    }
+
+    #[test]
+    fn test_exhausted_client_does_not_throttle_other_bucket() {
+        let limiter = TokenBucketRateLimiter::new();
+        let policy = RateLimitPolicy::new(1, 60, 0);
+        let start = 1_700_000_000;
+
+        let exhausted = RateLimitKey::ApiKey("exhausted-client".to_string());
+        assert!(limiter.check_at(&exhausted, &policy, start).allowed);
+        let denied = limiter.check_at(&exhausted, &policy, start);
+        assert!(!denied.allowed);
+        assert_eq!(denied.remaining, 0);
+        assert_eq!(denied.reset_at, start + 60);
+
+        let untouched = RateLimitKey::ApiKey("untouched-client".to_string());
+        let fresh = limiter.check_at(&untouched, &policy, start);
+        assert!(fresh.allowed);
+        assert_eq!(fresh.limit, 1);
+        assert_eq!(fresh.reset_at, start + 60);
+
+        let other_identity = RateLimitKey::IpAddress("untouched-client".to_string());
+        assert!(limiter.check_at(&other_identity, &policy, start).allowed);
+    }
+
+    #[test]
     fn test_update_rule() {
         let limiter = TokenBucketRateLimiter::new();
         let new_policy = RateLimitPolicy::new(500, 60, 50);
@@ -1226,9 +1311,15 @@ mod tests {
         };
         let headers = result.to_headers();
         assert_eq!(headers.len(), 3);
-        assert!(headers.iter().any(|(k, v)| k == HEADER_RATELIMIT_LIMIT && v == "100"));
-        assert!(headers.iter().any(|(k, v)| k == HEADER_RATELIMIT_REMAINING && v == "42"));
-        assert!(headers.iter().any(|(k, v)| k == HEADER_RATELIMIT_RESET && v == "9999"));
+        assert!(headers
+            .iter()
+            .any(|(k, v)| k == HEADER_RATELIMIT_LIMIT && v == "100"));
+        assert!(headers
+            .iter()
+            .any(|(k, v)| k == HEADER_RATELIMIT_REMAINING && v == "42"));
+        assert!(headers
+            .iter()
+            .any(|(k, v)| k == HEADER_RATELIMIT_RESET && v == "9999"));
     }
 
     #[test]
@@ -1253,9 +1344,15 @@ mod tests {
 
     #[test]
     fn test_cache_key_prefixes() {
-        assert!(RateLimitKey::ApiKey("x".into()).cache_key().starts_with("rl:api:"));
-        assert!(RateLimitKey::IpAddress("x".into()).cache_key().starts_with("rl:ip:"));
-        assert!(RateLimitKey::UserId("x".into()).cache_key().starts_with("rl:user:"));
+        assert!(RateLimitKey::ApiKey("x".into())
+            .cache_key()
+            .starts_with("rl:api:"));
+        assert!(RateLimitKey::IpAddress("x".into())
+            .cache_key()
+            .starts_with("rl:ip:"));
+        assert!(RateLimitKey::UserId("x".into())
+            .cache_key()
+            .starts_with("rl:user:"));
     }
 
     #[test]
@@ -1271,12 +1368,22 @@ mod tests {
 
     #[test]
     fn test_redis_persistence_agent() {
-        let url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379".to_string());
-        if redis::Client::open(&url).and_then(|c| c.get_connection()).is_err() {
+        let url =
+            std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379".to_string());
+        if redis::Client::open(&url)
+            .and_then(|c| c.get_connection())
+            .is_err()
+        {
             return;
         }
 
-        let agent_id = format!("test-agent-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros());
+        let agent_id = format!(
+            "test-agent-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_micros()
+        );
         let mut limiter1 = AgentRateLimiter::new(10.0, 1.0);
         let allowed = limiter1.try_acquire(&agent_id, 10.0);
         assert!(allowed);
@@ -1291,17 +1398,27 @@ mod tests {
 
     #[test]
     fn test_redis_persistence_api() {
-        let url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379".to_string());
-        if redis::Client::open(&url).and_then(|c| c.get_connection()).is_err() {
+        let url =
+            std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379".to_string());
+        if redis::Client::open(&url)
+            .and_then(|c| c.get_connection())
+            .is_err()
+        {
             return;
         }
 
-        let client_id = format!("test-client-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros());
+        let client_id = format!(
+            "test-client-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_micros()
+        );
         let endpoint = "/test/endpoint";
-        
+
         let config = RateLimitConfig::new(EndpointRateLimit::new(10, Duration::from_secs(10)));
         let limiter1 = ApiRateLimiter::new(config.clone());
-        
+
         for _ in 0..10 {
             assert!(limiter1.check(&client_id, endpoint).allowed);
         }
@@ -1311,19 +1428,29 @@ mod tests {
         let limiter2 = ApiRateLimiter::new(config);
         assert!(!limiter2.check(&client_id, endpoint).allowed);
     }
-    
+
     #[test]
     fn test_concurrent_api_requests() {
-        let url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379".to_string());
-        if redis::Client::open(&url).and_then(|c| c.get_connection()).is_err() {
+        let url =
+            std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379".to_string());
+        if redis::Client::open(&url)
+            .and_then(|c| c.get_connection())
+            .is_err()
+        {
             return;
         }
 
-        let client_id = format!("concurrent-client-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros());
+        let client_id = format!(
+            "concurrent-client-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_micros()
+        );
         let endpoint = "/test/concurrent";
-        
+
         let config = RateLimitConfig::new(EndpointRateLimit::new(100, Duration::from_secs(60)));
-        
+
         let mut threads = vec![];
         for _ in 0..10 {
             let config = config.clone();
@@ -1339,7 +1466,7 @@ mod tests {
                 allowed_count
             }));
         }
-        
+
         let total_allowed: i32 = threads.into_iter().map(|t| t.join().unwrap()).sum();
         assert_eq!(total_allowed, 100);
     }
