@@ -477,6 +477,12 @@ mod tests {
     }
 
     #[test]
+    fn zero_limit_returns_stable_error_code() {
+        let err = PageRequest::parse(&SPEC, &codec(), &params(&[("limit", "0")])).unwrap_err();
+        assert_eq!(err.code(), "invalid_limit");
+    }
+
+    #[test]
     fn sort_is_checked_against_the_allowlist() {
         let ok = PageRequest::parse(&SPEC, &codec(), &params(&[("sort", "-name")])).unwrap();
         assert_eq!(ok.sort, Sort { field: "name".into(), direction: Direction::Desc });
