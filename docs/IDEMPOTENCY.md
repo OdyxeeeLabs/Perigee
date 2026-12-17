@@ -26,6 +26,25 @@ Content-Type: application/json
 A key is scoped to the **user and the endpoint** (method + path). The same UUID may
 be used by two users, or on two endpoints, without interfering.
 
+## Retention and expiry
+
+The default retention is **24 hours** (`DEFAULT_TTL_SECS = 86_400` in
+`core/src/idempotency.rs`). Deployments can change it with
+`IdempotencyService::with_ttl(backend, ttl_secs)`; the Redis backend sets the TTL
+with `SET ... NX EX ttl` and `complete()` restarts the TTL when the stored response
+is written.
+
+An idempotency key is therefore **not a permanent deduplication guarantee**. Once
+the TTL has elapsed the key is gone and a request using the same key is treated as
+a brand-new operation; it can execute again. Clients should:
+
+* keep retrying with the same key only while the operation is within the configured
+  retention window,
+* generate a fresh key when starting a new operation, and never reuse an expired key
+  expecting a replay, and
+* use a longer server-configured TTL (or client-side operation tracking) if retries
+  may arrive after the default 24-hour window.
+
 ## Errors
 
 | Status | When |

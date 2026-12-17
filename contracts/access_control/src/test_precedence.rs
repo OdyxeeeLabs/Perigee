@@ -51,6 +51,16 @@ fn exact_grant_does_not_imply_any_wildcard_or_sibling() {
 }
 
 #[test]
+fn permission_for_a_different_selector_does_not_authorize_the_requested_function() {
+    let (env, id, admin) = setup();
+    let client = AccessControlClient::new(&env, &id);
+    let alice = Address::generate(&env);
+    client.grant(&admin, &alice, &s(&env, "vault.withdraw"));
+
+    assert!(!client.has_permission(&alice, &s(&env, "vault.deposit")));
+}
+
+#[test]
 fn wildcard_grant_covers_selectors_without_an_exact_rule() {
     let (env, id, admin) = setup();
     let client = AccessControlClient::new(&env, &id);

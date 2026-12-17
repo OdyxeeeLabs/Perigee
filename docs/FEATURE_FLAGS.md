@@ -17,7 +17,7 @@ The feature flag module lives in `web/features/feature-flags/` and provides:
 
 ## Backend flags
 
-The Rust backend uses the typed `config::FeatureFlagService`. Flags are read from `FEATURE_FLAGS` as a JSON object, JSON array of enabled names, or comma-separated `name=true|false` values. `ENABLE_VAULT_V2` and `ENABLE_NEW_FEE_MODEL` can override the aggregate value. Unknown names, malformed JSON, and non-boolean values stop startup.
+The Rust backend retains the typed `config::FeatureFlagService` for route gates. Flags are read from `FEATURE_FLAGS` as a JSON object, JSON array of enabled names, or comma-separated `name=true|false` values. `ENABLE_VAULT_V2` and `ENABLE_NEW_FEE_MODEL` can override the aggregate value. Unknown names, malformed JSON, and non-boolean values stop startup.
 
 | Backend flag | Default | Effect when enabled |
 |---|---|---|
@@ -38,10 +38,46 @@ The React SDK exposes `useFeatureEvaluation` for context-aware evaluation while
 `useFeatureFlag` retains its existing boolean behavior. Missing identity context,
 invalid percentages, unknown variants, and unavailable remote providers fail closed.
 
-This repository does not currently provide a persistent feature-flag management
-store or a dedicated admin dashboard. Remote configuration remains the integration
-point for those deployment concerns; server-side backend flags remain typed boolean
-route gates until a persistent management API is introduced.
+The runtime registry is persisted in the backend SQLite database. `GET /feature-flags`
+returns definitions for the SDK, and `POST /feature-flags/evaluate` accepts
+`{ "key": "...", "context": { ... } }` for server-side evaluation. Targeting supports
+stable percentage cohorts, `beta` / `enterprise` segments, beta groups, and custom
+attributes such as `walletBalance` and `vaultCount`. Numeric rules can use `gte`,
+`gt`, `lte`, or `lt`; `defaultValue` and variants may contain boolean, string,
+number, or JSON values.
+
+Administrators can create or update a definition with
+`PUT /admin/feature-flags/{key}` and inspect the append-only changes at
+`GET /admin/feature-flags/audit` (optionally filtered by `?key=...`). A definition
+uses the SDK shape, for example:
+
+```json
+{
+  "key": "dashboardV2",
+  "enabled": true,
+  "variants": { "control": "classic", "new": { "layout": "compact" } },
+  "defaultVariant": "control",
+  "targeting": [
+    { "attribute": "segment", "segment": "enterprise", "variant": "new" },
+    { "attribute": "walletBalance", "operator": "gte", "value": 100, "variant": "new" }
+  ],
+  "killSwitch": false
+}
+```
+
+`killSwitch` takes precedence over all targeting. The SDK can use `/feature-flags`
+as its `apiSource.url`; evaluation uses the same deterministic rollout algorithm.
+In development, optional provider `localOverrides` take precedence over fetched
+definitions and are ignored in production:
+
+```tsx
+<FeatureFlagProvider config={{
+  apiSource: { url: "http://localhost:8080/feature-flags" },
+  localOverrides: { dashboardV2: true },
+}}>
+  {children}
+</FeatureFlagProvider>
+```
 
 ## File Structure
 

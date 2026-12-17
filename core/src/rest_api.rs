@@ -513,6 +513,20 @@ mod tests {
     }
 
     #[test]
+    fn custom_type_and_instance_serialize_together_without_changing_status() {
+        let problem = ProblemDetails::from_status(422, "vault name is required")
+            .with_type("vault-invalid", "Vault is invalid")
+            .with_instance("/v1/vaults/demo")
+            .to_json();
+
+        assert_eq!(problem["type"], "https://docs.perigee.dev/problems/vault-invalid");
+        assert_eq!(problem["title"], "Vault is invalid");
+        assert_eq!(problem["instance"], "/v1/vaults/demo");
+        assert_eq!(problem["status"], 422, "custom type and instance must not alter status");
+        assert_eq!(problem["detail"], "vault name is required");
+    }
+
+    #[test]
     fn the_upgrade_produces_3_1_schemas() {
         let upgraded = to_openapi_3_1(&sample());
         assert_eq!(upgraded["openapi"], "3.1.0");
