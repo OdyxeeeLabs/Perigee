@@ -1,7 +1,11 @@
 extern crate std;
 
 use super::*;
-use soroban_sdk::{testutils::Address as _, Address, Env, Symbol, TryIntoVal, Val, Vec};
+use soroban_sdk::{
+    symbol_short,
+    testutils::{Address as _, Events as _},
+    Address, Env, Symbol, TryIntoVal, Val, Vec,
+};
 
 #[test]
 fn test_proxy_upgrade_keeps_state_and_changes_logic() {
@@ -30,6 +34,18 @@ fn test_proxy_upgrade_keeps_state_and_changes_logic() {
 
     proxy.upgrade_to(&impl_v2_id);
     assert_eq!(proxy.get_implementation(), impl_v2_id);
+
+    let events = env.events().all();
+    assert_eq!(events.len(), 1);
+    let (event_contract, topics, data) = events.get(0).unwrap();
+    assert_eq!(event_contract, proxy_id);
+    assert_eq!(topics.len(), 2);
+    let event_name: Symbol = topics.get(0).unwrap().try_into_val(&env).unwrap();
+    assert_eq!(event_name, symbol_short!("upgrade"));
+    let old_implementation: Address = topics.get(1).unwrap().try_into_val(&env).unwrap();
+    assert_eq!(old_implementation, impl_v1_id);
+    let new_implementation: Address = data.try_into_val(&env).unwrap();
+    assert_eq!(new_implementation, impl_v2_id);
 
     let second = proxy.increment(&3);
     assert_eq!(second, 20);
