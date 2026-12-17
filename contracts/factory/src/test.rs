@@ -101,13 +101,20 @@ fn test_duplicate_pair_errors() {
 
     let pool_hash = pool_wasm_hash(&env);
 
-    // First creation succeeds
-    factory_client
-        .create_pair(&token_a, &token_b, &pool_hash);
+    // The first deterministic deployment succeeds and is recorded.
+    let deployed_address = factory_client.create_pair(&token_a, &token_b, &pool_hash);
+    assert_eq!(
+        factory_client.get_pair(&token_a, &token_b),
+        Some(deployed_address.clone())
+    );
 
-    // Second creation with the same pair should return a pair-exists error
+    // A duplicate must follow the existing policy without replacing the pair.
     let result = factory_client.try_create_pair(&token_a, &token_b, &pool_hash);
     assert_eq!(result, Err(Ok(Error::PairAlreadyExists)));
+    assert_eq!(
+        factory_client.get_pair(&token_a, &token_b),
+        Some(deployed_address)
+    );
 }
 /*
 // TODO: Enable this once we have a way to import the Liquidity Pool WASM

@@ -1,6 +1,6 @@
 use soroban_sdk::{
-    contract, contracterror, contractimpl, contracttype, Address, BytesN, Env, IntoVal, Symbol,
-    Val, Vec,
+    contract, contracterror, contractimpl, contracttype, symbol_short, Address, BytesN, Env,
+    IntoVal, Symbol, Val, Vec,
 };
 
 #[contracterror]
@@ -149,7 +149,8 @@ impl Proxy {
     /// - `ProxyError::SelfUpgrade` if the implementation is already active.
     pub fn upgrade_to(env: Env, implementation: Address) -> Result<(), ProxyError> {
         Self::guard_admin(env.clone())?;
-        if implementation == Self::get_implementation(env.clone()) {
+        let previous_implementation = Self::get_implementation(env.clone());
+        if implementation == previous_implementation {
             return Err(ProxyError::SelfUpgrade);
         }
         if !Self::is_verified(&env, &implementation) {
@@ -158,6 +159,10 @@ impl Proxy {
         env.storage()
             .persistent()
             .set(&DataKey::Implementation, &implementation);
+        env.events().publish(
+            (symbol_short!("upgrade"), previous_implementation),
+            implementation,
+        );
         Ok(())
     }
 
