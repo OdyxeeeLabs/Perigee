@@ -35,9 +35,12 @@ cargo run -p Perigee-core --bin openapi-tools -- check openapi.json
 cargo run -p Perigee-core --bin openapi-tools -- postman openapi.json perigee.postman_collection.json
 ```
 
-* `prepare` upgrades the `utoipa` 3.0 output to OpenAPI **3.1** (`nullable` becomes a type
-  union with `null`, `example` becomes `examples`, boolean `exclusiveMinimum` becomes a
-  number), adds the shared `Problem` schema and points every `4xx`/`5xx` response at it.
+* `prepare` upgrades the `utoipa` 3.0 output to OpenAPI **3.1.0**: `nullable: true` becomes
+  a type union with `null` (or an `anyOf` for `$ref`/`allOf` schemas), `example` becomes
+  a one-item `examples` array, and boolean `exclusiveMinimum`/`exclusiveMaximum` bounds
+  become numeric bounds. It also sets the 3.1 JSON Schema dialect, adds the shared
+  `Problem` schema, points every `4xx`/`5xx` response at it, and publishes the versioned
+  server URL. Run it with the `prepare` command shown above.
 * `check` fails when the spec breaks the contract: not 3.1, no `Problem` schema, an
   operation without a unique `operationId` or a tag, an error response that is not
   `problem+json`, or a list endpoint without `limit`/`cursor`.
