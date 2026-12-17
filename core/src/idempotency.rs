@@ -406,6 +406,37 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_idempotency_key_and_payload_reuses_result_without_duplicate_work() {
+        let svc = service();
+        let scope = scope();
+        let method = "POST";
+        let path = "/vaults";
+        let body = b"{\"name\":\"treasury\"}";
+        let fp = fingerprint(method, path, body);
+        let runs = AtomicU64::new(0);
+
+        // Simulate the request handler: run the side effect only when the
+        // service grants a fresh claim, then store the response for replay.
+        let submit = || -> StoredResponse {
+            match svc.begin(&scope, KEY, &fp).unwrap() {
+                Outcome::Proceed(claim) => {
+                    let work = runs.fetch_add(1, Ordering::SeqCst);
+                    let resp = response(201, &format!("{{\"vault\":{}}}", work + 1));
+                    svc.complete(claim, resp.clone()).unwrap();
+                    resp
+                }
+                Outcome::Replay(stored) => stored,
+            }
+        };
+
+        let first = submit();
+        let second = submit();
+
+        assert_eq!(runs.load(Ordering::SeqCst), 1, "duplicate request must not create duplicate work");
+        assert_eq!(second, first, "second request must reuse the established result");
+    }
+
+    #[test]
     fn same_key_with_a_different_request_is_a_409_collision() {
         let svc = service();
         let Outcome::Proceed(claim) = svc
