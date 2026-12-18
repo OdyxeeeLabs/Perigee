@@ -288,3 +288,22 @@ fn multisig_threshold_changes_require_current_threshold() {
     approvals.push_back(signer_c);
     client.register_voter_with_approvals(&voter, &5, &make_identity(&env, 13), &approvals);
 }
+
+/// `voting_ends_at` is inclusive: the last ledger accepts votes, the next one does not.
+#[test]
+fn voting_window_includes_its_closing_ledger() {
+    let (env, contract_id, _admin, voter_a, voter_b) = setup(true);
+    let client = GovernanceContractClient::new(&env, &contract_id);
+    client.register_voter(&voter_a, &16, &make_identity(&env, 1));
+    client.register_voter(&voter_b, &16, &make_identity(&env, 2));
+    let text = String::from_str(&env, "Boundary");
+    let proposal = client.create_proposal(&text, &text, &60);
+
+    env.ledger().with_mut(|ledger| ledger.sequence_number = 60);
+    client.cast_vote(&proposal.id, &voter_a, &true, &4);
+
+    env.ledger().with_mut(|ledger| ledger.sequence_number = 61);
+    let err = client.try_cast_vote(&proposal.id, &voter_b, &true, &4);
+    assert_eq!(err, Err(Ok(Error::ProposalClosed)));
+    assert_eq!(client.get_proposal(&proposal.id).for_votes, 2);
+}
