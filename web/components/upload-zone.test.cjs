@@ -130,3 +130,18 @@ test('onDropRejected: builds correct error message for non-wasm file', () => {
   assert.match(errorMsg, /only .wasm files are accepted/);
   assert.match(errorMsg, /\.exe/);
 });
+
+test('unsupported file: rejection is explicit and the file is not kept as uploaded', () => {
+  const source = require('node:fs').readFileSync(
+    require('node:path').join(__dirname, 'upload-zone.tsx'),
+    'utf8',
+  );
+  const start = source.indexOf('const onDropRejected');
+  const handler = source.slice(start, source.indexOf('const wasmValidator', start));
+
+  assert.match(handler, /setErrorMessage\(errorMsg\)/);
+  assert.match(handler, /setUploadState\("error"\)/);
+  assert.match(handler, /setDroppedFile\(null\)/);
+  assert.doesNotMatch(handler, /onFileReady|"success"/);
+  assert.equal(wasmValidator('contract.wasm'), null, 'valid files are still accepted');
+});
