@@ -252,3 +252,33 @@ fn test_set_token_uri_respects_metadata_pause() {
         "https://metadata.perigee.dev/x.json",
     ));
 }
+
+/// A self-transfer keeps the balance; a zero-amount transfer succeeds as a no-op.
+#[test]
+fn test_self_and_zero_transfers_preserve_balances() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _admin) = setup(&env);
+    let (user, other) = (Address::generate(&env), Address::generate(&env));
+    client.mint(&user, &1000);
+
+    client.transfer(&user, &user, &400);
+    client.transfer(&user, &other, &0);
+    assert_eq!(client.balance(&user), 1000);
+    assert_eq!(client.balance(&other), 0);
+}
+
+/// An empty URI is rejected; the cached URI and token metadata stay unchanged.
+#[test]
+fn test_empty_uri_rejected_and_metadata_round_trips() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _admin) = setup(&env);
+    let uri = String::from_str(&env, "ipfs://token");
+    client.set_token_uri(&uri);
+    assert!(client.try_set_token_uri(&String::from_str(&env, "")).is_err());
+    assert_eq!(client.token_uri(), uri);
+    assert_eq!(client.name(), String::from_str(&env, "Test Token"));
+    assert_eq!(client.symbol(), String::from_str(&env, "TEST"));
+    assert_eq!(client.decimals(), 7);
+}
