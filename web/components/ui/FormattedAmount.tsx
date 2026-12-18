@@ -26,6 +26,15 @@ export function FormattedAmount({
   maximumFractionDigits = 2,
   className,
 }: FormattedAmountProps) {
+  if (!Number.isFinite(value)) {
+    return (
+      <span className={className}>
+        <span className="sr-only">Amount unavailable</span>
+        <span aria-hidden="true">—</span>
+      </span>
+    );
+  }
+
   const display = formatAmount(value, locale, { maximumFractionDigits });
   const raw = asset
     ? `${formatRawNumber(value, locale)} ${asset}`

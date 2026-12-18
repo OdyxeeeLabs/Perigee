@@ -12,36 +12,40 @@ import { TRANSACTION_ROW_HEIGHT } from "@/constant/vault.constants";
  * status) — ready to drop in once that row ships, instead of a generic
  * spinner being added now and swapped out later.
  */
-export const TransactionRowSkeleton: React.FC = () => {
+const SkeletonRow: React.FC = () => {
   return (
     <div
+      aria-hidden="true"
       style={{ height: TRANSACTION_ROW_HEIGHT }}
       className="flex items-center justify-between gap-4 border-b border-slate-800 px-4 animate-pulse"
-      role="row"
-      aria-label="Transaction loading"
-      aria-busy="true"
     >
-      <div className="flex min-w-0 flex-col gap-1.5" role="cell">
+      <div className="flex min-w-0 flex-col gap-1.5">
         <div className="h-3 w-40 rounded bg-slate-700" />
         <div className="h-2.5 w-24 rounded bg-slate-800" />
       </div>
-      <div className="h-3 w-20 shrink-0 rounded bg-slate-800" role="cell" />
-      <div className="h-3 w-16 shrink-0 rounded bg-slate-700" role="cell" />
-      <div className="h-4 w-16 shrink-0 rounded-full bg-slate-800" role="cell" />
+      <div className="h-3 w-20 shrink-0 rounded bg-slate-800" />
+      <div className="h-3 w-16 shrink-0 rounded bg-slate-700" />
+      <div className="h-4 w-16 shrink-0 rounded-full bg-slate-800" />
     </div>
   );
 };
 
-/** Stacked `TransactionRowSkeleton`s for an initial transaction history load. */
+export const TransactionRowSkeleton: React.FC = () => (
+  <div role="status">
+    <span className="sr-only">Loading transaction</span>
+    <SkeletonRow />
+  </div>
+);
+
+/** Stacked skeleton rows, announced once, for an initial transaction history load. */
 export const TransactionListSkeleton: React.FC<{ count?: number }> = ({ count = 8 }) => (
   <div
     className="overflow-hidden rounded-xl border border-slate-800"
-    role="list"
-    aria-label="Transaction history loading"
-    aria-busy="true"
+    role="status"
   >
+    <span className="sr-only">Loading transaction history</span>
     {Array.from({ length: count }).map((_, i) => (
-      <TransactionRowSkeleton key={i} />
+      <SkeletonRow key={i} />
     ))}
   </div>
 );

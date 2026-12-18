@@ -154,3 +154,12 @@ test("WEB-23: fields expose aria-invalid and aria-describedby", () => {
   assert.match(dynamicForm, /<ErrorSummary/);
   assert.match(dynamicForm, /aria-describedby=\{fieldErrors\[input\.name\]/);
 });
+
+test("W31: a failed submission moves focus to the labelled error summary", () => {
+  const summary = read(path.join("components", "ErrorSummary.tsx"));
+  assert.match(summary, /autoFocus = true/);
+  assert.match(summary, /if \(!autoFocus \|\| errors\.length === 0\) return;/);
+  assert.match(summary, /ref\.current\?\.focus\(\)/);
+  assert.match(summary, /\[autoFocus, errors\]/, "a new set of errors takes focus again");
+  assert.match(summary, /aria-labelledby="error-summary-title"/);
+});
