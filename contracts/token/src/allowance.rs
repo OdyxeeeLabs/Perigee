@@ -1,6 +1,10 @@
 use crate::storage_types::{AllowanceDataKey, AllowanceValue, DataKey};
 use soroban_sdk::{Address, Env};
 
+/// Returns the stored allowance, or a zero allowance when none exists.
+///
+/// The expiration ledger is not checked here, so an expired entry can still
+/// report its old amount until it is spent, replaced or evicted.
 pub fn read_allowance(e: &Env, from: Address, spender: Address) -> AllowanceValue {
     let key = DataKey::Allowance(AllowanceDataKey { from, spender });
     match e.storage().temporary().get::<_, AllowanceValue>(&key) {
@@ -12,6 +16,8 @@ pub fn read_allowance(e: &Env, from: Address, spender: Address) -> AllowanceValu
     }
 }
 
+/// Stores an allowance. An amount of zero or less removes the entry, so later
+/// reads return zero.
 pub fn write_allowance(
     e: &Env,
     from: Address,
@@ -34,6 +40,11 @@ pub fn write_allowance(
     }
 }
 
+/// Deducts `amount` from the allowance.
+///
+/// `expiration_ledger` is inclusive: spending works on that ledger and panics
+/// with "allowance expired" on any later one. Panics with "insufficient
+/// allowance" when `amount` is larger than what is left.
 pub fn spend_allowance(e: &Env, from: Address, spender: Address, amount: i128) {
     let allowance = read_allowance(e, from.clone(), spender.clone());
     if allowance.amount < amount {

@@ -1,5 +1,8 @@
 use crate::contract::{Token, TokenClient};
-use soroban_sdk::{testutils::Address as _, Address, Env, String};
+use soroban_sdk::{
+    testutils::{Address as _, MockAuth, MockAuthInvoke},
+    Address, Env, IntoVal, String,
+};
 
 #[cfg(test)]
 fn setup(env: &Env) -> (TokenClient<'_>, Address) {
@@ -96,4 +99,28 @@ fn test_admin_rotation_to_self() {
     let user = Address::generate(&env);
     client.mint(&user, &10);
     assert_eq!(client.balance(&user), 10);
+}
+
+/// Another address cannot rotate the admin, and a paused mint changes no balance.
+#[test]
+fn test_unauthorized_rotation_and_paused_mint_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin) = setup(&env);
+    let outsider = Address::generate(&env);
+
+    let invoke = MockAuthInvoke {
+        contract: &client.address,
+        fn_name: "set_admin",
+        args: (outsider.clone(),).into_val(&env),
+        sub_invokes: &[],
+    };
+    let auths = [MockAuth { address: &outsider, invoke: &invoke }];
+    assert!(client.mock_auths(&auths).try_set_admin(&outsider).is_err());
+    assert_eq!(client.guard_admins().get(0), Some(admin.clone()));
+
+    env.mock_all_auths();
+    client.guard_pause(&admin, &emergency_guard::PauseType::MINT, &true);
+    assert!(client.try_mint(&outsider, &50).is_err());
+    assert_eq!(client.balance(&outsider), 0);
 }
