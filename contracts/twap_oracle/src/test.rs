@@ -6,8 +6,6 @@ use soroban_sdk::{
 };
 
 use crate::{Error, TwapOracle, TwapOracleClient};
-use soroban_sdk::testutils::{Address as _, Ledger};
-use soroban_sdk::{Address, Env};
 
 fn setup_pair(e: &Env) -> (Address, Address) {
     let token_a = Address::generate(e);
@@ -33,6 +31,7 @@ fn test_not_initialized() {
     let contract_id = e.register(TwapOracle, ());
     let token_a = Address::generate(&e);
     let token_b = Address::generate(&e);
+    let client = TwapOracleClient::new(&e, &contract_id);
 
     client.initialize(&token_a, &token_b, &60);
 
@@ -70,9 +69,6 @@ fn test_invalid_price() {
         Err(Error::InvalidPrice)
     );
 }
-    // First update
-    client.update_price(&100);
-    assert_eq!(client.get_twap(), 0); // No time elapsed yet
 
 #[test]
 fn test_update_and_get_twap() {
@@ -437,16 +433,18 @@ fn test_stale_oracle_price_unavailable_for_health_check() {
     e.ledger().with_mut(|li| li.timestamp = 1000);
     client.initialize(&token_a, &token_b, &1);
     client.update_price(&500);
+    e.ledger().with_mut(|li| li.timestamp = 1010);
+    client.update_price(&500);
     client.set_max_price_age(&60);
 
     // Within the window the price is available.
-    e.ledger().with_mut(|li| li.timestamp = 1060);
+    e.ledger().with_mut(|li| li.timestamp = 1070);
     assert_eq!(client.is_price_stale(), false);
-    assert!(client.latest_price() > 0,
-        "price must be available within the staleness window");
+    assert_eq!(client.latest_price(), 500,
+        "fresh latest price must remain available within the staleness window");
 
     // Past the window the price is unavailable — lending must reject it.
-    e.ledger().with_mut(|li| li.timestamp = 1061);
+    e.ledger().with_mut(|li| li.timestamp = 1071);
     assert_eq!(client.is_price_stale(), true);
     assert_eq!(client.latest_price(), 0,
         "latest_price must return 0 when stale (unavailable for health checks)");

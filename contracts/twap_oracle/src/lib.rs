@@ -187,7 +187,7 @@ impl TwapOracle {
         if max_age == 0 {
             return false;
         }
-        let last_update: u64 = e.storage().instance().get(&DataKey::LastUpdateTimestamp).unwrap_or(0);
+        let last_update = Self::read_state(&e).last_update_timestamp;
         if last_update == 0 {
             // No price update has ever been recorded.
             return true;
