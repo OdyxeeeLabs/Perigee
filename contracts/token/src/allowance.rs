@@ -61,3 +61,32 @@ pub fn spend_allowance(e: &Env, from: Address, spender: Address, amount: i128) {
         allowance.expiration_ledger,
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::contract::{Token, TokenClient};
+    use soroban_sdk::{testutils::{Address as _, Ledger}, Address, Env, String};
+
+    #[test]
+    fn allowance_limits_expiry_and_cleanup() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let client = TokenClient::new(&env, &env.register(Token, ()));
+        let [admin, owner, spender, to] = [(); 4].map(|_| Address::generate(&env));
+        client.initialize(&admin, &7, &String::from_str(&env, "Test"), &String::from_str(&env, "T"));
+        client.mint(&owner, &1000);
+        client.approve(&owner, &spender, &100, &10);
+        // Spending more than approved fails and moves nothing.
+        assert!(client.try_transfer_from(&spender, &owner, &to, &101).is_err());
+        assert_eq!((client.balance(&owner), client.balance(&to)), (1000, 0));
+        // The expiration ledger itself is still valid; the next one is not.
+        env.ledger().set_sequence_number(10);
+        client.transfer_from(&spender, &owner, &to, &40);
+        env.ledger().set_sequence_number(11);
+        assert!(client.try_transfer_from(&spender, &owner, &to, &1).is_err());
+        assert_eq!(client.balance(&to), 40);
+        // Approving zero clears what was left.
+        client.approve(&owner, &spender, &0, &20);
+        assert_eq!(client.allowance(&owner, &spender), 0);
+    }
+}
