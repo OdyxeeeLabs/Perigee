@@ -29,6 +29,7 @@ export function PrivacyNotice() {
         </h3>
         <button
           type="button"
+          aria-label={`${t("privacyNotice.dismiss")}: ${t("privacyNotice.title")}`}
           onClick={() => {
             dismissPrivacyNotice();
             setDismissed(true);

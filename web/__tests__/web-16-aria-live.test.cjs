@@ -147,3 +147,17 @@ test('pre-existing live regions still cover network and RPC banners', () => {
   const rpc = read('components/RpcFallbackBanner.tsx');
   assert.match(rpc, /aria-live="assertive"/);
 });
+
+test('W33: language switcher exposes the current locale as its selected value', () => {
+  const src = read('components/LanguageSwitcher.tsx');
+  assert.match(src, /<label htmlFor=\{selectId\}/, 'the control is labelled');
+  assert.match(src, /id=\{selectId\}\s+value=\{current\}/, 'current locale is selected');
+  assert.match(src, /\{LOCALE_NAMES\[option\]\}/, 'locales are shown by name');
+});
+
+test('W34: routine toasts are polite, errors are assertive, and items add no region', () => {
+  const context = read('context/ToastContext.tsx');
+  assert.match(context, /<LiveAlert message=\{isError && announcement/);
+  assert.match(context, /<LiveStatus\s+message=\{!isError && announcement/);
+  assert.doesNotMatch(read('components/Toast.tsx'), /aria-live=|role="(alert|status)"/);
+});
