@@ -437,22 +437,32 @@ mod tests {
     }
 
     #[test]
-    fn same_key_with_a_different_request_is_a_409_collision() {
+    fn same_key_with_a_different_payload_is_a_409_collision_and_preserves_the_original() {
         let svc = service();
+        let original_payload = fingerprint("POST", "/vaults", b"{\"amount\":100}");
         let Outcome::Proceed(claim) = svc
-            .begin(&scope(), KEY, &fingerprint("POST", "/vaults", b"one"))
+            .begin(&scope(), KEY, &original_payload)
             .unwrap()
         else {
             panic!()
         };
-        svc.complete(claim, response(201, "ok")).unwrap();
+        svc.complete(claim, response(201, "original-result")).unwrap();
 
         let err = svc
-            .begin(&scope(), KEY, &fingerprint("POST", "/vaults", b"two"))
+            .begin(
+                &scope(),
+                KEY,
+                &fingerprint("POST", "/vaults", b"{\"amount\":200}"),
+            )
             .unwrap_err();
 
         assert_eq!(err, IdempotencyError::KeyReuse);
         assert_eq!(err.http_status(), 409);
+
+        match svc.begin(&scope(), KEY, &original_payload).unwrap() {
+            Outcome::Replay(stored) => assert_eq!(stored, response(201, "original-result")),
+            Outcome::Proceed(_) => panic!("original result must not be overwritten"),
+        }
     }
 
     #[test]
