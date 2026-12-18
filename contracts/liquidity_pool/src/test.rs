@@ -94,6 +94,40 @@ fn test_basic_flow() {
 }
 
 #[test]
+fn test_small_swap_rounds_input_up_with_fee() {
+    let e = Env::default();
+    e.mock_all_auths();
+
+    let contract_id = e.register(LiquidityPool, ());
+    let client = LiquidityPoolClient::new(&e, &contract_id);
+
+    let admin = Address::generate(&e);
+    let token_a = e
+        .register_stellar_asset_contract_v2(admin.clone())
+        .address();
+    let token_b = e
+        .register_stellar_asset_contract_v2(admin.clone())
+        .address();
+    let user = Address::generate(&e);
+
+    client.initialize(&admin, &token_a, &token_b);
+
+    let token_a_admin = soroban_sdk::token::StellarAssetClient::new(&e, &token_a);
+    let token_b_admin = soroban_sdk::token::StellarAssetClient::new(&e, &token_b);
+    token_a_admin.mint(&user, &799);
+    token_b_admin.mint(&user, &401);
+    client.deposit(&user, &799, &401);
+
+    assert_eq!(client.get_fee(), 30);
+    // For 1 unit out, the fee-adjusted quotient rounds to 2; adding 1
+    // ensures the input covers the rounded amount.
+    let amount_in = client.swap(&user, &false, &1, &3);
+
+    assert_eq!(amount_in, 3);
+    assert!(amount_in >= 0);
+}
+
+#[test]
 #[should_panic(expected = "Error(Contract, #1)")]
 fn test_double_initialization() {
     let e = Env::default();
