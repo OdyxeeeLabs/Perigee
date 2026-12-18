@@ -455,7 +455,7 @@ export function DataTable<T>({
                   colSpan={columns.length}
                   className="px-4 py-8 text-center text-[#8b949e]"
                 >
-                  {emptyMessage}
+                  <div role="status">{emptyMessage}</div>
                 </td>
               </tr>
             ) : (
