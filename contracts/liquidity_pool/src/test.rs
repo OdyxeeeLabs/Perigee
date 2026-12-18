@@ -186,6 +186,50 @@ fn test_swap_slippage_exceeded() {
 }
 
 #[test]
+fn test_swap_slippage_exceeded_preserves_reserves() {
+    let e = Env::default();
+    e.mock_all_auths();
+
+    let contract_id = e.register(LiquidityPool, ());
+    let client = LiquidityPoolClient::new(&e, &contract_id);
+
+    let admin = Address::generate(&e);
+    let token_a = e
+        .register_stellar_asset_contract_v2(admin.clone())
+        .address();
+    let token_b = e
+        .register_stellar_asset_contract_v2(admin.clone())
+        .address();
+
+    let token_a_admin = soroban_sdk::token::StellarAssetClient::new(&e, &token_a);
+    let token_b_admin = soroban_sdk::token::StellarAssetClient::new(&e, &token_b);
+    let user = Address::generate(&e);
+
+    e.cost_estimate().budget().reset_unlimited();
+
+    client.initialize(&admin, &token_a, &token_b);
+    token_a_admin.mint(&user, &1000);
+    token_b_admin.mint(&user, &1000);
+    client.deposit(&user, &1000, &1000);
+
+    let reserves_before = e.as_contract(&contract_id, || {
+        let pool = load_pool(&e).unwrap();
+        (pool.reserve_a, pool.reserve_b)
+    });
+
+    assert_eq!(
+        client.try_swap(&user, &false, &100, &1),
+        Err(Ok(Error::SlippageExceeded))
+    );
+
+    let reserves_after = e.as_contract(&contract_id, || {
+        let pool = load_pool(&e).unwrap();
+        (pool.reserve_a, pool.reserve_b)
+    });
+    assert_eq!(reserves_after, reserves_before);
+}
+
+#[test]
 #[should_panic(expected = "Error(Contract, #6)")]
 fn test_withdraw_insufficient_shares() {
     let e = Env::default();
