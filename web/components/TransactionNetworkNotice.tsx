@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import type { TransactionNetworkStatus } from "../hooks/useTransactionNetwork";
 
 export function TransactionNetworkNotice({
@@ -7,7 +8,14 @@ export function TransactionNetworkNotice({
 }: {
   network: TransactionNetworkStatus;
 }) {
-  if (network.canTransact) return null;
+  // Remember which warning was dismissed, so a different one still shows.
+  const [dismissed, setDismissed] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (network.canTransact) setDismissed(null);
+  }, [network.canTransact]);
+
+  if (network.canTransact || dismissed === network.status) return null;
 
   return (
     <div
@@ -33,6 +41,13 @@ export function TransactionNetworkNotice({
           className="rounded border border-amber-700 px-2 py-1 text-[11px] font-medium disabled:cursor-not-allowed disabled:opacity-50"
         >
           {network.checking ? "Checking…" : "Retry connection"}
+        </button>
+        <button
+          type="button"
+          onClick={() => setDismissed(network.status)}
+          className="rounded px-2 py-1 text-[11px] underline underline-offset-2"
+        >
+          Dismiss network notice
         </button>
       </div>
     </div>

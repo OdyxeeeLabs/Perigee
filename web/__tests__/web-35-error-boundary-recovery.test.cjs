@@ -81,3 +81,12 @@ test("focus helper lives with the a11y primitives", () => {
   assert.match(src, /export function focusRecovery/);
   assert.match(src, /preventScroll: true/);
 });
+
+test("W37: retrying clears the caught error and notifies the parent", () => {
+  const src = read("components/ErrorBoundary.tsx");
+  assert.match(
+    src,
+    /reset = \(\) => \{\s*this\.setState\(\{ error: null, errorInfo: null \}\);\s*this\.props\.onReset\?\.\(\);/,
+  );
+  assert.match(src, /onClick=\{this\.reset\}[\s\S]{0,200}Try again/);
+});

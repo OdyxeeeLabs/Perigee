@@ -139,7 +139,8 @@ export function RpcFallbackBanner({ apiUrl, children }: RpcFallbackBannerProps) 
 
             <span className="leading-snug">
               <strong>{t("rpc.unreachableTitle")}</strong>{" "}
-              {t("rpc.unreachableBody")}
+              {t("rpc.unreachableBody")}{" "}
+              Saved data is being used as a fallback until the live connection returns.
               {lastHealthyAt && (
                 <>
                   {" "}

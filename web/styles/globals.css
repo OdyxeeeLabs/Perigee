@@ -40,6 +40,17 @@ body {
   }
 }
 
+/* Tell screen readers that a link opens a new tab. Same-tab links are unaffected. */
+a[target="_blank"]::after {
+  content: " (opens in a new tab)";
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* ===========================================================================
    Reduced motion — WEB-15 (#469)
 
