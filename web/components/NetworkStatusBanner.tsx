@@ -194,6 +194,11 @@ export function NetworkStatusBanner({ apiUrl, reconnectHint = false }: NetworkSt
         <div className="flex-1">
           <span className="font-semibold">{displayTitle}</span>{" "}
           <span className="opacity-80">{displayBody}</span>{" "}
+          {isOffline && (
+            <span className="opacity-80">
+              You can keep viewing loaded data. Transactions cannot be submitted until you reconnect.
+            </span>
+          )}{" "}
           {reconnectHint && isOffline && (
             <span className="font-semibold">Reconnect to complete your transaction.</span>
           )}{" "}
