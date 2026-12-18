@@ -23,6 +23,8 @@ impl VaultValidator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::validation_pipeline::{FieldRule, Pipeline, Schema, Stage};
+    use serde_json::json;
 
     #[test]
     fn test_validate_empty_config() {
@@ -44,5 +46,24 @@ mod tests {
     fn test_validate_valid_config() {
         assert!(VaultValidator::validate_vault_config("{}").is_ok());
         assert!(VaultValidator::validate_vault_config("  {}  ").is_ok());
+    }
+
+    #[test]
+    fn nested_invalid_value_reports_full_field_path() {
+        let schema = Schema::new(vec![FieldRule::object("metadata")]);
+        let failure = Pipeline::new(schema)
+            .run(json!({
+                "metadata": {
+                    "profile": {
+                        "display_name": "hello UNION SELECT secret"
+                    }
+                }
+            }))
+            .unwrap_err();
+
+        assert_eq!(failure.stage, Stage::Sanitization);
+        assert_eq!(failure.errors.len(), 1);
+        assert_eq!(failure.errors[0].field, "metadata.profile.display_name");
+        assert_eq!(failure.errors[0].code, "suspicious_input");
     }
 }
