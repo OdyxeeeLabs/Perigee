@@ -1,5 +1,4 @@
 name: E2E — API against Stellar testnet
-name: E2E — API against Stellar testnet
 
 # API-40 (#356) + DX-33: End-to-end test suite covering provision → report → reconcile.
 #
@@ -37,14 +36,12 @@ on:
       - "core/**"
       - "web/**"
       - "tests/e2e/**"
-      - "tests/e2e/**"
       - ".github/workflows/e2e-testnet.yml"
 
 jobs:
   e2e-testnet:
     name: E2E against Stellar testnet
     runs-on: ubuntu-latest
-    timeout-minutes: 20
     timeout-minutes: 30
 
     env:
@@ -110,12 +107,11 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "20"
-          cache: "npm"
-          cache-dependency-path: web/package-lock.json
+          cache: "yarn"
 
       - name: Install web dependencies
         working-directory: web
-        run: npm ci
+        run: yarn install --immutable
 
       - name: Install Playwright browsers
         working-directory: web
@@ -124,7 +120,7 @@ jobs:
       - name: Start web dev server
         working-directory: web
         run: |
-          npm run dev -- --host 127.0.0.1 --port 5173 &
+          yarn next dev --hostname 127.0.0.1 --port 5173 &
           echo "WEB_PID=$!" >> "$GITHUB_ENV"
 
       - name: Wait for web to be healthy

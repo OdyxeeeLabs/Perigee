@@ -50,18 +50,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache: yarn
 
       - name: Install dependencies
-        run: npm ci
+        run: yarn install --immutable
 
       - name: Generated docs match the component source
-        run: npm run docs:check
+        run: yarn docs:check
 
       - name: Run the test suite
-        run: npm test
-        # Note: `npm test` relies on `**` glob expansion in `node --test`.
+        run: yarn test
+        # Note: `yarn test` relies on `**` glob expansion in `node --test`.
         # On Node <= 20 only `__tests__/migration/appRouter.test.cjs` matched
         # and the run aborted on the first unresolved pattern — that is a
         # pre-existing script issue, unrelated to the docs work.
@@ -97,11 +96,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache: yarn
 
       - name: Install dependencies
-        run: npm ci
+        run: yarn install --immutable
 
       - name: Resolve the version being released
         id: version
@@ -115,7 +113,7 @@ jobs:
           echo "Releasing docs for v${VERSION}"
 
       - name: Freeze the docs for this release
-        run: npm run docs:release -- --version "${{ steps.version.outputs.value }}" --date "$(date -u +%F)"
+        run: yarn docs:release --version "${{ steps.version.outputs.value }}" --date "$(date -u +%F)"
 
       - name: Commit the frozen snapshot
         working-directory: .
