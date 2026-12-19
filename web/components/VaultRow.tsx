@@ -36,6 +36,9 @@ export function VaultRow({
 }: VaultRowProps) {
   const interactive = Boolean(onClick);
   const locale = useLocale();
+  const displayName =
+    vault.name?.trim() ||
+    (vault.id ? `Vault ${vault.id}` : `Vault ${shortenAddress(vault.owner)}`);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (
@@ -58,7 +61,7 @@ export function VaultRow({
       onFocus={onFocus}
       role={interactive ? "button" : undefined}
       tabIndex={interactive ? (tabIndex ?? 0) : tabIndex}
-      aria-label={interactive ? `View details for ${vault.name}` : undefined}
+      aria-label={interactive ? `View details for ${displayName}` : undefined}
       className={`flex flex-col items-stretch gap-3 rounded-lg border border-slate-800 bg-slate-900/60 px-4 py-3 sm:flex-row sm:items-center sm:justify-between ${
         interactive
           ? "cursor-pointer transition-colors hover:border-slate-700 hover:bg-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
@@ -72,10 +75,10 @@ export function VaultRow({
             onClick={(event) => event.stopPropagation()}
             className="text-sm font-medium text-white hover:text-cyan-300"
           >
-            {vault.name}
+            {displayName}
           </PrefetchLink>
         ) : (
-          <span className="text-sm font-medium text-white">{vault.name}</span>
+          <span className="text-sm font-medium text-white">{displayName}</span>
         )}
         <span className="flex items-center gap-1 text-xs text-slate-400">
           <span title={vault.owner}>{shortenAddress(vault.owner)}</span>

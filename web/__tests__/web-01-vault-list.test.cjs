@@ -44,3 +44,11 @@ test("vault rows link to detail pages and adapt their layout on narrow screens",
   assert.match(row, /sm:hidden">Balance/);
   assert.match(skeleton, /flex-col items-stretch[\s\S]*sm:flex-row/);
 });
+
+test("vault rows provide an identifiable fallback when the vault name is absent", () => {
+  const row = read("components/VaultRow.tsx");
+  assert.match(row, /vault\.name\?\.trim\(\) \|\|/);
+  assert.match(row, /`Vault \$\{vault\.id\}`/);
+  assert.match(row, /aria-label=\{interactive \? `View details for \$\{displayName\}`/);
+  assert.doesNotMatch(row, /\{vault\.name\}/);
+});
