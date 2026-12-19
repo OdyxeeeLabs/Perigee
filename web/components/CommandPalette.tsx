@@ -181,6 +181,9 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
     [handleRunAction, onOpenChange, router],
   );
 
+  const hasResults = filtered.length > 0;
+  const showEmptyState = !hasResults && query.trim().length > 0;
+
   return (
     <>
       <button
@@ -203,6 +206,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
         open={open}
         onOpenChange={onOpenChange}
         loop
+        shouldFilter={false}
         label={t("palette.title")}
         className="fixed inset-0 z-50"
         overlayClassName="fixed inset-0 z-50 bg-black/60"
@@ -226,16 +230,20 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
         </div>
 
         <Command.List className="max-h-80 overflow-y-auto p-2">
-          <Command.Empty className="px-3 py-6 text-center text-sm text-slate-400">
-            {t("palette.empty")}
-            {query && (
+          {showEmptyState && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="px-3 py-6 text-center text-sm text-slate-400"
+            >
+              {t("palette.empty")}
               <span className="mt-1 block text-xs text-slate-500">
                 {t("palette.searchVaultsHint")}
               </span>
-            )}
-          </Command.Empty>
+            </div>
+          )}
 
-          {grouped.map(({ group, entries }) => {
+          {hasResults && grouped.map(({ group, entries }) => {
             const Icon = GROUP_ICON[group];
             return (
               <Command.Group
