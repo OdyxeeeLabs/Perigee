@@ -76,6 +76,7 @@ export function NetworkStatusRegion({
 
   useEffect(() => {
     const next = connectionState({ online: online ?? browserOnline, reachable });
+    // Ignore unrelated rerenders: only a real connectivity transition may announce.
     if (next === state) return;
 
     const now = Date.now();
