@@ -1,5 +1,6 @@
 use crate::contract::TimelockEscrowClient;
 use crate::guardian::{approval_count, has_quorum, set_approval};
+use crate::storage_types::Error;
 use crate::TimelockEscrow;
 use soroban_sdk::{
     testutils::{Address as _, Ledger},
@@ -94,9 +95,10 @@ fn test_full_lifecycle() {
 // ── 2. Release Before Timelock Fails ──────────────────────────
 
 #[test]
-#[should_panic(expected = "Error(Contract, #5)")]
 fn test_release_before_timelock_fails() {
-    let (_, client, _, _, _, guardians) = setup();
+    let (e, client, token_addr, _, beneficiary, guardians) = setup();
+    let token_client = token::Client::new(&e, &token_addr);
+
     client.deposit(&DEPOSIT_AMOUNT);
 
     client.approve(&guardians.get(0).unwrap());
@@ -104,7 +106,17 @@ fn test_release_before_timelock_fails() {
     client.approve(&guardians.get(2).unwrap());
 
     // Don't advance ledger — timelock not expired
-    client.release();
+    assert_eq!(
+        client.try_release(),
+        Err(Ok(Error::TimelockNotExpired))
+    );
+
+    assert_eq!(token_client.balance(&client.address), DEPOSIT_AMOUNT);
+    assert_eq!(token_client.balance(&beneficiary), 0);
+
+    let config = client.get_config();
+    assert_eq!(config.amount, DEPOSIT_AMOUNT);
+    assert!(!config.is_released);
 }
 
 // ── 3. Release Insufficient Approvals ─────────────────────────
