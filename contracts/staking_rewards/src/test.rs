@@ -6,6 +6,9 @@ use soroban_sdk::{
     token, Address, Env, String, TryIntoVal,
 };
 
+#[path = "rewards_calc.rs"]
+mod rewards_calc;
+
 const INITIAL_RATE: i128 = 100_000_000_000_000; // 0.0001 in Fixed (18 decimals)
 const DECAY_RATE: i128 = 10_000_000_000_000_000; // 0.01 in Fixed (18 decimals)
 const STAKE_AMOUNT: i128 = 10_000;
@@ -216,6 +219,23 @@ fn test_zero_stake_security() {
     // Since stake is 0, compounding is inactive. Accrued rewards must NOT increase!
     let pending_after = client.get_pending_rewards(&user);
     assert_eq!(pending_after, accrued);
+}
+
+#[test]
+fn test_empty_pool_period_does_not_accrue_rewards_for_late_staker() {
+    let (e, client, _, staking_token, _) = setup();
+    let user = Address::generate(&e);
+    let staking_client = token::StellarAssetClient::new(&e, &staking_token);
+    staking_client.mint(&user, &STAKE_AMOUNT);
+
+    advance_ledger(&e, 10);
+    client.stake(&user, &STAKE_AMOUNT);
+
+    assert_eq!(
+        client.get_pending_rewards(&user),
+        0,
+        "a late staker cannot receive rewards from an empty-pool period"
+    );
 }
 
 #[test]

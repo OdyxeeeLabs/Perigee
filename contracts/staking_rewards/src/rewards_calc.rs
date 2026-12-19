@@ -161,6 +161,10 @@ pub fn apply_multiplier(
     accrued: i128,
     multiplier: Fixed,
 ) -> Result<i128, ContractError> {
+    if staked == 0 {
+        return Ok(accrued);
+    }
+
     let v_old = staked
         .checked_add(accrued)
         .ok_or(ContractError::Overflow)?;
@@ -287,5 +291,11 @@ mod tests {
         let m = Fixed::ONE;
         let r = apply_multiplier(1000, 0, m).unwrap();
         assert_eq!(r, 0);
+    }
+
+    #[test]
+    fn test_apply_multiplier_zero_stake_preserves_accrued_rewards() {
+        let multiplier = Fixed(SCALE + SCALE / 10);
+        assert_eq!(apply_multiplier(0, 1000, multiplier), Ok(1000));
     }
 }
