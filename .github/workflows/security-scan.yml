@@ -70,7 +70,6 @@ jobs:
       - name: Semgrep
         uses: returntocorp/semgrep-action@v1
         with:
-          config: p/default
           config: >-
             p/default
             p/security-audit
@@ -104,7 +103,7 @@ jobs:
         uses: google/osv-scanner-action/scanner@v2
         with:
           scan-args: |-
-            --lockfile=package-lock.json
+            --lockfile=yarn.lock
             --lockfile=Cargo.lock
             --severity=CRITICAL,HIGH
 
