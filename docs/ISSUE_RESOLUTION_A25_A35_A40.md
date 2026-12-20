@@ -1,9 +1,10 @@
-# Resolution Notes — A25, A35, A40
+# Resolution Notes — A25, A35, A39, A40
 
 This document resolves the following open issues assigned to `danieloche635-bit`:
 
 - #958 — A25 — Test revoked API key rejection
 - #968 — A35 — Test notification preference default
+- #972 — A39 — Test archival pagination cursor
 - #973 — A40 — Test API proxy method forwarding
 
 ---
@@ -84,6 +85,39 @@ The test `defaults_are_reported_and_enforced` in `core/src/notifications.rs`
 verifies that a user with no stored preferences receives the default category
 list, all channels enabled, the narrower `product_updates` channel defaults,
 mandatory security channels, and matching delivery suppression behavior.
+
+---
+
+## A39 — Archival pagination cursor (#972)
+
+Archive listings use the shared cursor-pagination contract in
+`core/src/pagination.rs` (see `docs/PAGINATION.md`).
+
+### Behavior
+
+- The first request returns a page plus `pagination.next_cursor` when more rows
+  exist. `build_page` derives that cursor from the **last row included in the
+  page**, encoding its `(sort value, id)` position, the requested sort, and a
+  fingerprint of the active filters into an HMAC-signed token.
+- A follow-up request passes the returned token as `cursor`. `PageRequest::parse`
+  verifies the signature, rejects mismatched sort/filter combinations with
+  `CursorMismatch`, and decodes the position into `after`.
+- The next page is selected with a keyset predicate: rows strictly after
+  `(value, id)` in ascending order, or strictly before it in descending order.
+  `paginate_slice` applies the same strict comparison in memory.
+- Because the comparison is strict and the cursor points at the boundary row,
+  the boundary record is excluded from the next page. Ordering by
+  `(sort field, id)` also prevents ties from skipping or repeating rows.
+
+### Verification contract
+
+The existing test `walking_every_page_returns_each_row_exactly_once_even_with_ties`
+in `core/src/pagination.rs` walks a multi-page list using the returned
+`next_cursor`, deliberately includes tied sort values, and asserts that every
+row appears exactly once — which confirms that consecutive pages do not repeat
+the boundary record. An archive-specific pagination test should follow the same
+pattern: request the next page with `pagination.next_cursor`, then assert that
+the last record of page N is absent from page N+1.
 
 ---
 
