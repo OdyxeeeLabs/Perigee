@@ -226,3 +226,54 @@ fn voter_cannot_switch_sides_in_same_proposal() {
     let err = client.try_cast_vote(&p.id, &voter, &false, &4);
     assert_eq!(err, Err(Ok(Error::VoteSideMismatch)));
 }
+
+// ── Invariant 7: Governance consistency check after a normal vote ─────────────
+
+/// After a normal vote is recorded, the consistency invariant must pass for
+/// the stored proposal and catch an intentionally inconsistent fixture.
+#[test]
+fn governance_consistency_after_normal_vote() {
+    let (env, contract_id, _admin, voter) = setup_governance(true);
+    let client = GovernanceContractClient::new(&env, &contract_id);
+
+    client.register_voter(&voter, &25, &make_id(&env, 9));
+
+    env.ledger().with_mut(|l| l.sequence_number = 10);
+    let p = client.create_proposal(
+        &String::from_str(&env, "Consistency check"),
+        &String::from_str(&env, "Verify proposal tallies stay consistent after voting"),
+        &60,
+    );
+
+    let receipt = client.cast_vote(&p.id, &voter, &true, &9);
+    let stored = client.get_proposal(&p.id);
+
+    // Valid proposal + receipt after a normal vote passes the invariant.
+    assert!(
+        consistency::assert_vote_consistency(
+            stored.for_votes,
+            stored.against_votes,
+            receipt.support,
+            receipt.votes_cast,
+            receipt.credits_spent,
+            receipt.voting_units_snapshot,
+        )
+        .is_ok(),
+        "valid proposal after normal vote must pass consistency check"
+    );
+
+    // Intentionally inconsistent fixture: tally under-reports the recorded receipt.
+    let inconsistent_for_votes = receipt.votes_cast - 1;
+    assert_eq!(
+        consistency::assert_vote_consistency(
+            inconsistent_for_votes,
+            stored.against_votes,
+            receipt.support,
+            receipt.votes_cast,
+            receipt.credits_spent,
+            receipt.voting_units_snapshot,
+        ),
+        Err(consistency::ContractError::InvalidInput),
+        "inconsistent proposal fixture must be rejected by consistency check"
+    );
+}

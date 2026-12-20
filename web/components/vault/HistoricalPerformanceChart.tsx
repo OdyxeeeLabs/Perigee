@@ -39,19 +39,32 @@ export function HistoricalPerformanceChart({
   const locale = useLocale();
   const id = useId();
   const descriptionId = `${id}-description`;
+  const metricLabel = metric === "apy" ? "APY" : "TVL";
+  const validHistory = Array.isArray(history)
+    ? history.filter((point) => Number.isFinite(point[metric]))
+    : [];
 
-  if (history.length === 0) {
+  if (validHistory.length === 0) {
     return (
       <div
-        className={`flex w-full items-center justify-center text-xs text-slate-500 ${className}`}
+        role="status"
+        aria-live="polite"
+        aria-label={`No historical ${metricLabel} data available`}
+        data-testid="historical-performance-empty"
+        className={`flex w-full flex-col items-center justify-center rounded-lg border border-dashed border-slate-800 bg-slate-900/40 px-4 text-center text-xs text-slate-400 ${className}`}
         style={{ height }}
       >
-        No historical data available.
+        <p className="font-medium text-slate-300">
+          No historical {metricLabel} data available.
+        </p>
+        <p className="mt-1 text-slate-500">
+          Chart data will appear once performance points are recorded.
+        </p>
       </div>
     );
   }
 
-  const values = history.map((p) => p[metric]);
+  const values = validHistory.map((p) => p[metric]);
   const min = Math.min(...values);
   const max = Math.max(...values);
   const range = max - min || 1;
@@ -59,9 +72,9 @@ export function HistoricalPerformanceChart({
 
   const points = values.map((value, index) => {
     const x =
-      history.length === 1
+      validHistory.length === 1
         ? padding
-        : padding + (index / (history.length - 1)) * (width - padding * 2);
+        : padding + (index / (validHistory.length - 1)) * (width - padding * 2);
     const y = height - padding - ((value - min) / range) * (height - padding * 2);
     return [x, y] as const;
   });
@@ -74,12 +87,11 @@ export function HistoricalPerformanceChart({
   const first = values[0];
   const last = values[values.length - 1];
   const trendUp = last >= first;
-  const metricLabel = metric === "apy" ? "APY" : "TVL";
-  const startTime = formatDate(history[0].timestamp);
-  const endTime = formatDate(history[history.length - 1].timestamp);
+  const startTime = formatDate(validHistory[0].timestamp);
+  const endTime = formatDate(validHistory[validHistory.length - 1].timestamp);
   const description =
     `Historical ${metricLabel} from ${startTime} to ${endTime}: ` +
-    `${history.length} data points, trending ${trendUp ? "up" : "down"} ` +
+    `${validHistory.length} data points, trending ${trendUp ? "up" : "down"} ` +
     `from ${first.toLocaleString()} to ${last.toLocaleString()}. ` +
     `Lowest ${min.toLocaleString()}, highest ${max.toLocaleString()}.`;
 
@@ -91,7 +103,7 @@ export function HistoricalPerformanceChart({
       height={height}
       className={className}
       role="img"
-      aria-label={`Historical ${metric === "apy" ? "APY" : "TVL"} chart, ${history.length} data points, trending ${
+      aria-label={`Historical ${metricLabel} chart, ${validHistory.length} data points, trending ${
         trendUp ? "up" : "down"
       } from ${formatAmount(first, locale)} to ${formatAmount(last, locale)}`}
     >
