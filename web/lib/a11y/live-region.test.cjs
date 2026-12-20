@@ -246,10 +246,17 @@ test("the timer never puts its per-second value in the live region", () => {
   assert.match(timer, /shouldAnnounce/);
 });
 
-test("the timer honours reduced motion", () => {
+test("the timer stays understandable under reduced motion", () => {
   const timer = readWeb(path.join("components", "LiveTimer.tsx"));
-  assert.match(timer, /usePrefersReducedMotion/);
-  assert.match(timer, /prefersReduced !== true && setElapsed|prefersReduced !== true && elapsed/);
+  // The readout is text whose content changes — a status update, not
+  // animation — so it must never be gated on prefers-reduced-motion.
+  // Freezing it would make a running operation indistinguishable from a
+  // stalled one, the stopped-spinner mistake from #702.
+  assert.doesNotMatch(timer, /prefersReduced|usePrefersReducedMotion|reducedMotion/);
+  assert.match(timer, /setElapsed\(now\)/);
+  assert.match(timer, /formatElapsed\(elapsed\)/);
+  // No animation carries the change: the time is communicated by text only.
+  assert.doesNotMatch(timer, /animate-|<motion|transition-|requestAnimationFrame|useAnimation|useSpring/);
 });
 
 test("the network region applies hysteresis", () => {

@@ -31,7 +31,7 @@ or strips the meaning out of its own UI.
 | `decorative` | fade-in, hover lift | **dropped** |
 | `transform` | slide, zoom, flip | **dropped** |
 | `layout` | reflow/resize transitions | **dropped** |
-| `status` | progress bar advancing | **kept** — it carries information |
+| `status` | progress bar advancing, live-timer elapsed readout | **kept** — it carries information |
 | `loader` | indeterminate spinner | **kept and slowed** |
 
 WCAG references: 2.3.3 *Animation from Interactions* (AAA) governs motion the
