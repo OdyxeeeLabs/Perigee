@@ -35,6 +35,51 @@ void (async () => {
     /wasm_bytes|function_name/,
   );
 
+  // W02: HTTP 204 No Content resolves to null without parsing a JSON body,
+  // even when the server still sends a JSON content-type.
+  {
+    const originalFetch = globalThis.fetch;
+    const originalJson = Response.prototype.json;
+    const originalText = Response.prototype.text;
+    let jsonCalls = 0;
+    let textCalls = 0;
+    Response.prototype.json = function (this: Response) {
+      jsonCalls++;
+      return originalJson.call(this);
+    };
+    Response.prototype.text = function (this: Response) {
+      textCalls++;
+      return originalText.call(this);
+    };
+
+    let fetchCalls = 0;
+    globalThis.fetch = (async () => {
+      fetchCalls++;
+      return new Response(null, {
+        status: 204,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    try {
+      for (const call of [
+        () => apiClient.delete("/managers/m-1"),
+        () => apiClient.post("/vaults/v-1/archive", { reason: "done" }),
+        () => apiClient.get("/health"),
+      ]) {
+        const result = await call();
+        assert.equal(result, null);
+      }
+      assert.equal(fetchCalls, 3, "a 204 is a success: no retries");
+      assert.equal(jsonCalls, 0, "an empty 204 body must not be JSON-parsed");
+      assert.equal(textCalls, 0, "an empty 204 body must not be read at all");
+    } finally {
+      Response.prototype.json = originalJson;
+      Response.prototype.text = originalText;
+      globalThis.fetch = originalFetch;
+    }
+  }
+
   // Retry/backoff: transient failures eventually succeed
   {
     const originalFetch = globalThis.fetch;
