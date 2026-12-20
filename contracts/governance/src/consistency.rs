@@ -77,6 +77,31 @@ pub fn assert_threshold_satisfiable(admin_count: u32, threshold: u32) -> Result<
     Ok(())
 }
 
+/// Assert that a proposal's vote tallies remain consistent with a recorded
+/// vote receipt after a normal vote is cast:
+/// - `for_votes`, `against_votes`, `votes_cast`, and `credits_spent` are all non-negative.
+/// - `credits_spent <= voting_units_snapshot`.
+/// - The tally side matching `support` is at least `votes_cast`.
+pub fn assert_vote_consistency(
+    for_votes: i128,
+    against_votes: i128,
+    support: bool,
+    votes_cast: i128,
+    credits_spent: i128,
+    voting_units_snapshot: i128,
+) -> Result<(), ContractError> {
+    assert_non_negative(for_votes)?;
+    assert_non_negative(against_votes)?;
+    assert_non_negative(votes_cast)?;
+    assert_non_negative(credits_spent)?;
+    assert_lte(credits_spent, voting_units_snapshot)?;
+
+    let side_tally = if support { for_votes } else { against_votes };
+    assert_lte(votes_cast, side_tally)?;
+
+    Ok(())
+}
+
 // ── Input Length Validation ───────────────────────────────────────────────────
 //
 // All string / vec inputs are validated at the contract boundary to prevent

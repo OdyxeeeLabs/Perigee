@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { AlertCircle, Check, Copy } from "lucide-react";
 import { Button } from "./Button";
 import { LiveStatus } from "../LiveRegion";
@@ -27,13 +27,25 @@ export function CopyButton({ value, label, className, feedbackMs = 2500 }: CopyB
     [],
   );
 
-  const handleCopy = async (event: MouseEvent<HTMLButtonElement>) => {
-    event.stopPropagation();
+  const triggerCopy = async () => {
     const writer = typeof navigator !== "undefined" ? navigator.clipboard : null;
     const outcome = await copyValue(value, writer, (text) => legacyCopyText(text, document));
     setResult(outcome);
     if (timerRef.current !== null) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => setResult(null), feedbackMs);
+  };
+
+  const handleCopy = async (event: MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    await triggerCopy();
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key === "Enter" || event.key === " " || event.key === "Spacebar") {
+      event.preventDefault();
+      event.stopPropagation();
+      void triggerCopy();
+    }
   };
 
   const statusMessage =
@@ -50,6 +62,7 @@ export function CopyButton({ value, label, className, feedbackMs = 2500 }: CopyB
         variant="ghost"
         size="icon"
         onClick={handleCopy}
+        onKeyDown={handleKeyDown}
         aria-label={result === "copied" ? `Copied full ${label}` : `Copy full ${label}`}
         title={`Copy full ${label}`}
         data-testid="copy-button"
