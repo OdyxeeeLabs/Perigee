@@ -48,19 +48,26 @@ export interface ApiRequestOptions extends Omit<RequestInit, "body"> {
   body?: BodyInit | object | null;
 }
 
+/** Used when the server gives neither a JSON `message` nor a status text. */
+export const API_ERROR_FALLBACK_MESSAGE = "Request failed";
+
 export class ApiError extends Error {
   status: number;
   statusText: string;
   body: unknown;
 
   constructor(status: number, statusText: string, body: unknown) {
-    const message =
+    const bodyMessage =
       typeof body === "object" &&
       body !== null &&
       "message" in body &&
       typeof body.message === "string"
-        ? body.message
-        : statusText;
+        ? body.message.trim()
+        : "";
+    // Non-JSON bodies (HTML error pages, plain text) are kept on `body` but
+    // never copied into the message. HTTP/2 responses have an empty
+    // statusText, so fall back to a fixed, safe message.
+    const message = bodyMessage || statusText.trim() || API_ERROR_FALLBACK_MESSAGE;
 
     super(`API Error ${status}: ${message}`);
     this.name = "ApiError";
