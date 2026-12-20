@@ -91,3 +91,39 @@ pub struct EncodedPayload {
     /// Size after compression
     pub compressed_size: u32,
 }
+
+/// Errors returned when decoding or validating an [`EncodedPayload`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PayloadCodecError {
+    /// Encoded byte buffer is empty.
+    EmptyPayload,
+    /// Declared uncompressed size is zero for a non-empty payload.
+    ZeroOriginalSize,
+    /// Declared `compressed_size` does not match the actual `encoded_data` length.
+    TruncatedOrLengthMismatch,
+    /// Declared `compressed_size` exceeds `original_size`.
+    CompressedExceedsOriginal,
+    /// Encoding scheme or compression type metadata is missing.
+    InvalidMetadata,
+}
+
+/// Validates framing metadata and returns a reference to `payload.encoded_data`
+/// instead of accepting empty, truncated, or length-mismatched buffers.
+pub fn decode_encoded_payload(payload: &EncodedPayload) -> Result<&Bytes, PayloadCodecError> {
+    if payload.encoded_data.is_empty() {
+        return Err(PayloadCodecError::EmptyPayload);
+    }
+    if payload.original_size == 0 {
+        return Err(PayloadCodecError::ZeroOriginalSize);
+    }
+    if payload.compressed_size > payload.original_size {
+        return Err(PayloadCodecError::CompressedExceedsOriginal);
+    }
+    if payload.compressed_size != payload.encoded_data.len() {
+        return Err(PayloadCodecError::TruncatedOrLengthMismatch);
+    }
+    if payload.encoding_scheme.is_empty() || payload.compression_type.is_empty() {
+        return Err(PayloadCodecError::InvalidMetadata);
+    }
+    Ok(&payload.encoded_data)
+}

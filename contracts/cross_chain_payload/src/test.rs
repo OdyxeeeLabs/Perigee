@@ -422,3 +422,85 @@ fn test_encoded_payload_size_fields() {
     // For "none" compression the sizes are equal.
     assert_eq!(encoded.original_size, encoded.compressed_size);
 }
+
+#[test]
+fn test_decode_encoded_payload_rejects_empty_and_truncated_data() {
+    let e = Env::default();
+
+    let empty = EncodedPayload {
+        encoded_data: Bytes::new(&e),
+        encoding_scheme: String::from_str(&e, "borsh"),
+        compression_type: String::from_str(&e, "none"),
+        original_size: 16,
+        compressed_size: 0,
+    };
+    assert_eq!(
+        crate::payload::decode_encoded_payload(&empty),
+        Err(crate::payload::PayloadCodecError::EmptyPayload)
+    );
+
+    let truncated = EncodedPayload {
+        encoded_data: Bytes::from_slice(&e, b"partial"),
+        encoding_scheme: String::from_str(&e, "borsh"),
+        compression_type: String::from_str(&e, "gzip"),
+        original_size: 64,
+        compressed_size: 32,
+    };
+    assert_eq!(
+        crate::payload::decode_encoded_payload(&truncated),
+        Err(crate::payload::PayloadCodecError::TruncatedOrLengthMismatch)
+    );
+
+    let exceeds_original = EncodedPayload {
+        encoded_data: Bytes::from_slice(&e, b"0123456789abcdef"),
+        encoding_scheme: String::from_str(&e, "rlp"),
+        compression_type: String::from_str(&e, "none"),
+        original_size: 8,
+        compressed_size: 16,
+    };
+    assert_eq!(
+        crate::payload::decode_encoded_payload(&exceeds_original),
+        Err(crate::payload::PayloadCodecError::CompressedExceedsOriginal)
+    );
+
+    let zero_original = EncodedPayload {
+        encoded_data: Bytes::from_slice(&e, b"data"),
+        encoding_scheme: String::from_str(&e, "borsh"),
+        compression_type: String::from_str(&e, "none"),
+        original_size: 0,
+        compressed_size: 4,
+    };
+    assert_eq!(
+        crate::payload::decode_encoded_payload(&zero_original),
+        Err(crate::payload::PayloadCodecError::ZeroOriginalSize)
+    );
+
+    let missing_scheme = EncodedPayload {
+        encoded_data: Bytes::from_slice(&e, b"data"),
+        encoding_scheme: String::from_str(&e, ""),
+        compression_type: String::from_str(&e, "none"),
+        original_size: 4,
+        compressed_size: 4,
+    };
+    assert_eq!(
+        crate::payload::decode_encoded_payload(&missing_scheme),
+        Err(crate::payload::PayloadCodecError::InvalidMetadata)
+    );
+}
+
+#[test]
+fn test_decode_encoded_payload_accepts_well_formed_data() {
+    let e = Env::default();
+    let raw = Bytes::from_slice(&e, b"hello cross-chain");
+
+    let encoded = EncodedPayload {
+        encoded_data: raw.clone(),
+        encoding_scheme: String::from_str(&e, "borsh"),
+        compression_type: String::from_str(&e, "none"),
+        original_size: 17,
+        compressed_size: 17,
+    };
+
+    let decoded = crate::payload::decode_encoded_payload(&encoded).expect("valid payload");
+    assert_eq!(decoded.len(), raw.len());
+}
