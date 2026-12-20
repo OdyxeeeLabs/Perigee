@@ -55,12 +55,8 @@ fn quadratic_votes_follow_square_root_curve() {
     assert_eq!(first.credits_spent, 9);
     assert_eq!(first.votes_cast, 3);
 
-    let second = client.cast_vote(&proposal.id, &voter, &true, &7);
-    assert_eq!(second.credits_spent, 16);
-    assert_eq!(second.votes_cast, 4);
-
     let stored = client.get_proposal(&proposal.id);
-    assert_eq!(stored.for_votes, 4);
+    assert_eq!(stored.for_votes, 3);
     assert_eq!(stored.against_votes, 0);
 
     let quote = client.quote_votes_for_credits(&25);
@@ -91,6 +87,33 @@ fn duplicate_identity_commitments_are_blocked() {
     let err = client.try_register_voter(&voter_b, &16, &identity);
 
     assert_eq!(err, Err(Ok(Error::IdentityAlreadyClaimed)));
+}
+
+#[test]
+fn voter_cannot_vote_twice_on_same_proposal() {
+    let (env, contract_id, _admin, voter, _) = setup(true);
+    let client = GovernanceContractClient::new(&env, &contract_id);
+    client.register_voter(&voter, &16, &make_identity(&env, 4));
+
+    env.ledger().with_mut(|ledger| {
+        ledger.sequence_number = 50;
+    });
+
+    let proposal = client.create_proposal(
+        &String::from_str(&env, "Duplicate vote"),
+        &String::from_str(&env, "A voter may vote only once"),
+        &80,
+    );
+
+    let first = client.cast_vote(&proposal.id, &voter, &true, &4);
+    assert_eq!(first.votes_cast, 2);
+
+    let err = client.try_cast_vote(&proposal.id, &voter, &true, &5);
+    assert_eq!(err, Err(Ok(Error::AlreadyVoted)));
+
+    let stored = client.get_proposal(&proposal.id);
+    assert_eq!(stored.for_votes, 2);
+    assert_eq!(stored.against_votes, 0);
 }
 
 #[test]

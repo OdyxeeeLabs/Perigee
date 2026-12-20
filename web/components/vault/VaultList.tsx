@@ -11,6 +11,20 @@ import { VaultRow } from "../VaultRow";
 interface VaultListProps {
   vaults: Vault[];
 
+  /**
+   * Pass `true` (or an error message string) when the vault list could not be
+   * loaded. The empty state will then show a failure notice rather than the
+   * "no matches" message, so users can tell the difference between a network
+   * error and an active filter that returned nothing.
+   */
+  loadError?: boolean | string;
+
+  /**
+   * The active search/filter text. When non-empty and `vaults` is empty the
+   * empty state echoes back the query so users know their filter was applied.
+   */
+  searchQuery?: string;
+
   onVaultClick?(vault: Vault): void;
 }
 
@@ -59,6 +73,8 @@ function VaultTableHeader() {
  */
 export function VaultList({
   vaults,
+  loadError,
+  searchQuery,
   onVaultClick,
 }: VaultListProps) {
   const parentRef = useRef<HTMLDivElement>(null);
@@ -118,9 +134,34 @@ export function VaultList({
   );
 
   if (vaults.length === 0) {
+    if (loadError) {
+      const message =
+        typeof loadError === "string"
+          ? loadError
+          : "Vaults could not be loaded. Check your connection and try again.";
+      return (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex h-40 items-center justify-center text-sm text-red-400"
+        >
+          {message}
+        </div>
+      );
+    }
+
+    const message =
+      searchQuery && searchQuery.trim().length > 0
+        ? `No vaults match "${searchQuery}".`
+        : "No vaults found.";
+
     return (
-      <div className="flex h-40 items-center justify-center text-sm text-slate-500">
-        No vaults found.
+      <div
+        role="status"
+        aria-live="polite"
+        className="flex h-40 items-center justify-center text-sm text-slate-500"
+      >
+        {message}
       </div>
     );
   }

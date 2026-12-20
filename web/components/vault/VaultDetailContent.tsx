@@ -13,6 +13,10 @@ const auditBadgeClasses: Record<VaultDetail["risk"]["auditStatus"], string> = {
   unaudited: "bg-rose-950 text-rose-400",
 };
 
+/** Stable fallback for optional vault metadata — matches lib/locale/format.ts. */
+const UNAVAILABLE = "—";
+const auditBadgeFallbackClass = "bg-slate-800 text-slate-400";
+
 export interface VaultDetailContentProps {
   vault: VaultDetail;
   /** Deposit / withdraw / manage — wired to placeholder actions (see note below). */
@@ -40,6 +44,17 @@ export function VaultDetailContent({
   disabledReason = null,
 }: VaultDetailContentProps) {
   const locale = useLocale();
+  const isFiniteNumber = (value: unknown): value is number =>
+    typeof value === "number" && Number.isFinite(value);
+  const percentValue = (value: number | undefined, digits = 2) =>
+    isFiniteNumber(value) ? <FormattedPercent value={value} locale={locale} digits={digits} /> : UNAVAILABLE;
+  const amountValue = (value: number | undefined) =>
+    isFiniteNumber(value) ? <FormattedAmount value={value} locale={locale} asset={vault.asset} /> : UNAVAILABLE;
+  const numberValue = (value: number | undefined) => (isFiniteNumber(value) ? formatAmount(value, locale) : UNAVAILABLE);
+  const riskScore = vault.strategy?.riskScore;
+  const hasRiskScore = isFiniteNumber(riskScore);
+  const parameterEntries = Object.entries(vault.strategy?.parameters ?? {});
+  const auditStatus = vault.risk?.auditStatus;
 
   return (
     <div className="flex flex-col gap-6">
@@ -48,28 +63,36 @@ export function VaultDetailContent({
         <h3 id="vault-token-info-heading" className="text-xs font-semibold uppercase tracking-wider text-slate-400">
           Token info
         </h3>
-        <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
-          <dt className="text-slate-500">Underlying</dt>
-          <dd className="text-end font-mono text-slate-200">{vault.tokenInfo.underlyingAsset}</dd>
-          <dt className="text-slate-500">Underlying address</dt>
-          <dd className="flex items-center justify-end gap-1 font-mono text-xs text-slate-400">
-            <span title={vault.tokenInfo.underlyingAddress}>
-              {shortenAddress(vault.tokenInfo.underlyingAddress)}
-            </span>
-            <CopyButton value={vault.tokenInfo.underlyingAddress} label="underlying token address" />
-          </dd>
-          <dt className="text-slate-500">Share token</dt>
-          <dd className="text-end font-mono text-slate-200">{vault.tokenInfo.shareToken}</dd>
-          <dt className="text-slate-500">Share token address</dt>
-          <dd className="flex items-center justify-end gap-1 font-mono text-xs text-slate-400">
-            <span title={vault.tokenInfo.shareTokenAddress}>
-              {shortenAddress(vault.tokenInfo.shareTokenAddress)}
-            </span>
-            <CopyButton value={vault.tokenInfo.shareTokenAddress} label="share token address" />
-          </dd>
-          <dt className="text-slate-500">Decimals</dt>
-          <dd className="text-end font-mono text-slate-200">{vault.tokenInfo.decimals}</dd>
-        </dl>
+        {vault.tokenInfo ? (
+          <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+            <dt className="text-slate-500">Underlying</dt>
+            <dd className="text-end font-mono text-slate-200">{vault.tokenInfo.underlyingAsset || UNAVAILABLE}</dd>
+            <dt className="text-slate-500">Underlying address</dt>
+            <dd className="flex items-center justify-end gap-1 font-mono text-xs text-slate-400">
+              <span title={vault.tokenInfo.underlyingAddress}>
+                {shortenAddress(vault.tokenInfo.underlyingAddress) || UNAVAILABLE}
+              </span>
+              {vault.tokenInfo.underlyingAddress && (
+                <CopyButton value={vault.tokenInfo.underlyingAddress} label="underlying token address" />
+              )}
+            </dd>
+            <dt className="text-slate-500">Share token</dt>
+            <dd className="text-end font-mono text-slate-200">{vault.tokenInfo.shareToken || UNAVAILABLE}</dd>
+            <dt className="text-slate-500">Share token address</dt>
+            <dd className="flex items-center justify-end gap-1 font-mono text-xs text-slate-400">
+              <span title={vault.tokenInfo.shareTokenAddress}>
+                {shortenAddress(vault.tokenInfo.shareTokenAddress) || UNAVAILABLE}
+              </span>
+              {vault.tokenInfo.shareTokenAddress && (
+                <CopyButton value={vault.tokenInfo.shareTokenAddress} label="share token address" />
+              )}
+            </dd>
+            <dt className="text-slate-500">Decimals</dt>
+            <dd className="text-end font-mono text-slate-200">{vault.tokenInfo.decimals ?? UNAVAILABLE}</dd>
+          </dl>
+        ) : (
+          <p className="mt-2 text-sm text-slate-500">{UNAVAILABLE}</p>
+        )}
       </section>
 
       {/* Performance metrics */}
@@ -78,13 +101,10 @@ export function VaultDetailContent({
           Performance
         </h3>
         <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Metric label="APY" value={<FormattedPercent value={vault.performance.apy} locale={locale} digits={2} />} tone="emerald" />
-          <Metric
-            label="TVL"
-            value={<FormattedAmount value={vault.performance.tvl} locale={locale} asset={vault.asset} />}
-          />
-          <Metric label="Sharpe ratio" value={formatAmount(vault.performance.sharpeRatio, locale)} />
-          <Metric label="Max drawdown" value={<FormattedPercent value={vault.performance.maxDrawdown} locale={locale} digits={2} />} tone="rose" />
+          <Metric label="APY" value={percentValue(vault.performance?.apy)} tone="emerald" />
+          <Metric label="TVL" value={amountValue(vault.performance?.tvl)} />
+          <Metric label="Sharpe ratio" value={numberValue(vault.performance?.sharpeRatio)} />
+          <Metric label="Max drawdown" value={percentValue(vault.performance?.maxDrawdown)} tone="rose" />
         </div>
       </section>
 
@@ -94,7 +114,7 @@ export function VaultDetailContent({
           Historical APY
         </h3>
         <div className="mt-2 rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-          <HistoricalPerformanceChart history={vault.history} metric="apy" height={100} />
+          <HistoricalPerformanceChart history={vault.history ?? []} metric="apy" height={100} />
         </div>
       </section>
 
@@ -103,27 +123,37 @@ export function VaultDetailContent({
         <h3 id="vault-strategy-heading" className="text-xs font-semibold uppercase tracking-wider text-slate-400">
           Strategy configuration
         </h3>
-        <div className="mt-2 rounded-lg border border-slate-800 bg-slate-900/60 p-3 text-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-slate-200">{vault.strategy.protocol}</span>
-            <span className="text-xs text-slate-400">Risk score {vault.strategy.riskScore}/100</span>
+        {vault.strategy ? (
+          <div className="mt-2 rounded-lg border border-slate-800 bg-slate-900/60 p-3 text-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-slate-200">{vault.strategy.protocol || UNAVAILABLE}</span>
+              <span className="text-xs text-slate-400">
+                Risk score {hasRiskScore ? `${riskScore}/100` : UNAVAILABLE}
+              </span>
+            </div>
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                data-mirror-rtl="true"
+                className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-400"
+                style={{ width: `${hasRiskScore ? riskScore : 0}%` }}
+              />
+            </div>
+            {parameterEntries.length > 0 ? (
+              <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+                {parameterEntries.map(([key, value]) => (
+                  <Fragment key={key}>
+                    <dt className="text-slate-500">{key}</dt>
+                    <dd className="text-end font-mono text-slate-300">{value ?? UNAVAILABLE}</dd>
+                  </Fragment>
+                ))}
+              </dl>
+            ) : (
+              <p className="mt-3 text-xs text-slate-500">{UNAVAILABLE}</p>
+            )}
           </div>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-            <div
-              data-mirror-rtl="true"
-              className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-400"
-              style={{ width: `${vault.strategy.riskScore}%` }}
-            />
-          </div>
-          <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
-            {Object.entries(vault.strategy.parameters).map(([key, value]) => (
-              <Fragment key={key}>
-                <dt className="text-slate-500">{key}</dt>
-                <dd className="text-end font-mono text-slate-300">{value}</dd>
-              </Fragment>
-            ))}
-          </dl>
-        </div>
+        ) : (
+          <p className="mt-2 text-sm text-slate-500">{UNAVAILABLE}</p>
+        )}
       </section>
 
       {/* Risk parameters */}
@@ -131,23 +161,31 @@ export function VaultDetailContent({
         <h3 id="vault-risk-heading" className="text-xs font-semibold uppercase tracking-wider text-slate-400">
           Risk parameters
         </h3>
-        <div className="mt-2 flex flex-wrap items-center gap-3 text-sm">
-          <span className="text-slate-400">
-            Liquidation threshold{" "}
-            <span className="font-mono text-slate-200">
-              <FormattedPercent value={vault.risk.liquidationThreshold} locale={locale} digits={2} />
+        {vault.risk ? (
+          <div className="mt-2 flex flex-wrap items-center gap-3 text-sm">
+            <span className="text-slate-400">
+              Liquidation threshold{" "}
+              <span className="font-mono text-slate-200">
+                {percentValue(vault.risk.liquidationThreshold)}
+              </span>
             </span>
-          </span>
-          <span className="text-slate-400">
-            Oracle deviation tolerance{" "}
-            <span className="font-mono text-slate-200">
-              <FormattedPercent value={vault.risk.oracleDeviationTolerance} locale={locale} digits={2} />
+            <span className="text-slate-400">
+              Oracle deviation tolerance{" "}
+              <span className="font-mono text-slate-200">
+                {percentValue(vault.risk.oracleDeviationTolerance)}
+              </span>
             </span>
-          </span>
-          <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${auditBadgeClasses[vault.risk.auditStatus]}`}>
-            {vault.risk.auditStatus}
-          </span>
-        </div>
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                auditStatus ? auditBadgeClasses[auditStatus] ?? auditBadgeFallbackClass : auditBadgeFallbackClass
+              }`}
+            >
+              {auditStatus ?? UNAVAILABLE}
+            </span>
+          </div>
+        ) : (
+          <p className="mt-2 text-sm text-slate-500">{UNAVAILABLE}</p>
+        )}
       </section>
 
       {/* Actions */}

@@ -31,6 +31,7 @@ pub enum Error {
     InsufficientSignatures = 14,
     ModuleAlreadyEnabled = 15,
     ModuleNotEnabled = 16,
+    AlreadyVoted = 17,
 }
 
 #[contracttype]
@@ -533,16 +534,15 @@ impl GovernanceContract {
             .get(&DataKey::Receipt(proposal_id, voter))
     }
 
-    /// Casts or adds quadratic votes to a proposal.
+    /// Casts quadratic votes once for a voter on a proposal.
     ///
     /// # Voting Rules:
     /// - Caller must be registered as a voter with sufficient voting units.
     /// - Proposal must be open and the current ledger sequence must not exceed `voting_ends_at`.
     /// - `credits_to_spend` must be strictly positive (> 0).
-    /// - Cumulative credits spent across multiple votes on the same proposal cannot exceed `voting_units_snapshot`.
-    /// - Direction consistency: A voter cannot accumulate votes on both sides of the same proposal.
-    ///   Once a voter casts their initial vote (either `support = true` or `support = false`), any subsequent
-    ///   vote on that proposal must specify the same `support` side, otherwise `Error::VoteSideMismatch` is returned.
+    /// - A voter may cast only once on a proposal.
+    /// - A second vote on the same proposal returns `Error::AlreadyVoted`; flipping sides
+    ///   instead returns `Error::VoteSideMismatch`.
     /// - Voting power is determined from snapshot taken at proposal creation time to prevent manipulation.
     pub fn cast_vote(
         env: Env,
@@ -568,24 +568,23 @@ impl GovernanceContract {
             .ok_or(Error::VoterNotRegistered)?;
 
         let receipt_key = DataKey::Receipt(proposal_id, voter.clone());
-        let mut receipt = env
-            .storage()
-            .persistent()
-            .get::<_, VoteReceipt>(&receipt_key)
-            .unwrap_or_else(|| {
-                // On first vote, create snapshot of voter's voting units
-                let voting_units_snapshot = profile.voting_units;
-                VoteReceipt {
-                    support,
-                    credits_spent: 0,
-                    votes_cast: 0,
-                    voting_units_snapshot,
-                }
-            });
-
-        if receipt.credits_spent > 0 && receipt.support != support {
-            return Err(Error::VoteSideMismatch);
-        }
+        let mut receipt = if let Some(existing) =
+            env.storage()
+                .persistent()
+                .get::<_, VoteReceipt>(&receipt_key)
+        {
+            if existing.support != support {
+                return Err(Error::VoteSideMismatch);
+            }
+            return Err(Error::AlreadyVoted);
+        } else {
+            VoteReceipt {
+                support,
+                credits_spent: 0,
+                votes_cast: 0,
+                voting_units_snapshot: profile.voting_units,
+            }
+        };
 
         let updated_credits = receipt
             .credits_spent

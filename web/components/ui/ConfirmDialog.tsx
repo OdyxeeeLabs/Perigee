@@ -43,6 +43,10 @@ export function ConfirmDialog({
     active: open,
     onEscape: onCancel,
     initialFocus: "container",
+    // Both confirm and cancel close the dialog by flipping `open`; return
+    // keyboard focus to the control that opened it (falling back to main
+    // content if that control is gone or disabled).
+    restoreFocus: true,
   });
 
   if (!open) return null;
