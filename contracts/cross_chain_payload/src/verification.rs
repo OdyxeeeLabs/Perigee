@@ -1,4 +1,6 @@
 use crate::chain_info::ValidatorSet;
+use crate::errors::CrossChainError;
+use crate::payload::PayloadMetadata;
 use soroban_sdk::{contracttype, BytesN, String};
 
 /// Status of a cross-chain payload verification
@@ -57,6 +59,20 @@ pub struct VerificationContext {
     pub enforce_ordering: bool,
     /// Whether replay protection is enabled
     pub replay_protection_enabled: bool,
+}
+
+impl VerificationContext {
+    /// Reject a payload whose expiration ledger has passed.
+    ///
+    /// `expiration_height` is inclusive, matching Soroban's `live_until`
+    /// convention: a payload may still be verified at exactly
+    /// `expiration_height` and is expired from `expiration_height + 1` on.
+    pub fn check_not_expired(&self, metadata: &PayloadMetadata) -> Result<(), CrossChainError> {
+        if self.current_height > metadata.expiration_height {
+            return Err(CrossChainError::PayloadExpired);
+        }
+        Ok(())
+    }
 }
 
 /// Record of a single validation attempt

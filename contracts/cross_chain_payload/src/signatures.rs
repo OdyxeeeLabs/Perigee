@@ -1,4 +1,6 @@
-use soroban_sdk::{contracttype, Bytes, BytesN, Vec};
+use crate::errors::CrossChainError;
+use crate::payload::CrossChainPayload;
+use soroban_sdk::{contracttype, Bytes, BytesN, Env, Vec};
 
 /// Supported signature schemes for cross-chain verification
 #[contracttype]
@@ -32,6 +34,42 @@ pub struct PayloadSignature {
     pub signed_at_height: u64,
     /// Timestamp of the signature
     pub signed_timestamp: u64,
+}
+
+impl PayloadSignature {
+    /// Verify that this is an Ed25519 signature over `payload.payload_hash`
+    /// produced by `expected_signer`.
+    ///
+    /// A signature from any other signer is rejected:
+    /// * if it names its real (different) public key, the key check returns
+    ///   [`CrossChainError::InvalidSignature`] before any crypto runs;
+    /// * if it claims `expected_signer`'s key but was produced with another
+    ///   private key, the host's Ed25519 verification fails, which aborts the
+    ///   invocation (Soroban's `ed25519_verify` traps instead of returning).
+    pub fn verify_payload(
+        &self,
+        env: &Env,
+        payload: &CrossChainPayload,
+        expected_signer: &BytesN<32>,
+    ) -> Result<(), CrossChainError> {
+        if self.scheme != SignatureScheme::Ed25519 {
+            return Err(CrossChainError::InvalidSignature);
+        }
+        if &self.public_key != expected_signer {
+            return Err(CrossChainError::InvalidSignature);
+        }
+        let signature: BytesN<64> = self
+            .signature_bytes
+            .clone()
+            .try_into()
+            .map_err(|_| CrossChainError::InvalidSignature)?;
+        env.crypto().ed25519_verify(
+            &self.public_key,
+            &Bytes::from(payload.payload_hash.clone()),
+            &signature,
+        );
+        Ok(())
+    }
 }
 
 /// Collection of signatures for multi-validator verification

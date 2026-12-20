@@ -1,6 +1,5 @@
 #![cfg(test)]
 
-use crate::*;
 use crate::chain_info::BridgeEndpoint;
 use crate::payload::{EncodedPayload, PayloadBatch, PayloadRoute};
 use crate::signatures::{RecoveryKey, SignatureScheme};
@@ -10,7 +9,6 @@ use soroban_sdk::{Bytes, BytesN, Env, String, Symbol, Vec};
 
 #[test]
 fn test_chain_info_creation() {
-    let bridge_contract = BytesN::from_array(&[0u8; 32]);
     let e = Env::default();
 
     let bridge_contract = BytesN::from_array(&e, &[0u8; 32]);
@@ -31,7 +29,6 @@ fn test_chain_info_creation() {
 
 #[test]
 fn test_bridge_endpoint_creation() {
-    let bridge_contract = BytesN::from_array(&[0u8; 32]);
     let e = Env::default();
     let bridge_contract = BytesN::from_array(&e, &[0u8; 32]);
 
@@ -67,9 +64,6 @@ fn test_bridge_endpoint_creation() {
 
 #[test]
 fn test_cross_chain_payload_creation() {
-    let payload_id = BytesN::from_array(&[1u8; 32]);
-    let nonce = BytesN::from_array(&[2u8; 32]);
-    let payload_hash = BytesN::from_array(&[3u8; 32]);
     let e = Env::default();
     let payload_id = BytesN::from_array(&e, &[1u8; 32]);
     let nonce = BytesN::from_array(&e, &[2u8; 32]);
@@ -83,9 +77,6 @@ fn test_cross_chain_payload_creation() {
         nonce,
     };
 
-    let sender = Bytes::new(&soroban_sdk::Env::default());
-    let recipient = Bytes::new(&soroban_sdk::Env::default());
-    let data = Bytes::new(&soroban_sdk::Env::default());
     let sender = Bytes::new(&e);
     let recipient = Bytes::new(&e);
     let data = Bytes::new(&e);
@@ -110,8 +101,6 @@ fn test_cross_chain_payload_creation() {
 
 #[test]
 fn test_payload_batch_creation() {
-    let batch_id = BytesN::from_array(&[4u8; 32]);
-    let merkle_root = BytesN::from_array(&[5u8; 32]);
     let e = Env::default();
     let batch_id = BytesN::from_array(&e, &[4u8; 32]);
     let merkle_root = BytesN::from_array(&e, &[5u8; 32]);
@@ -131,7 +120,6 @@ fn test_payload_batch_creation() {
 
 #[test]
 fn test_verification_result_creation() {
-    let error_msg = String::from_small_str("test error");
     let e = Env::default();
     let error_msg = String::from_str(&e, "test error");
 
@@ -152,7 +140,7 @@ fn test_verification_result_creation() {
 
 #[test]
 fn test_signature_schemes() {
-    let schemes = vec![
+    let schemes = [
         SignatureScheme::Ed25519,
         SignatureScheme::Secp256k1,
         SignatureScheme::BLS12381,
@@ -173,7 +161,7 @@ fn test_error_codes() {
 
 #[test]
 fn test_verification_status_variants() {
-    let statuses = vec![
+    let statuses = [
         VerificationStatus::Pending,
         VerificationStatus::Verified,
         VerificationStatus::Failed,
@@ -203,9 +191,6 @@ fn test_payload_route_creation() {
 
 #[test]
 fn test_encoded_payload_creation() {
-    let encoded_data = Bytes::new(&soroban_sdk::Env::default());
-    let encoding_scheme = String::from_small_str("borsh");
-    let compression_type = String::from_small_str("gzip");
     let e = Env::default();
     let encoded_data = Bytes::new(&e);
     let encoding_scheme = String::from_str(&e, "borsh");
@@ -225,7 +210,6 @@ fn test_encoded_payload_creation() {
 
 #[test]
 fn test_recovery_key_creation() {
-    let compressed_key = BytesN::from_array(&[6u8; 33]);
     let e = Env::default();
     let compressed_key = BytesN::from_array(&e, &[6u8; 33]);
 
@@ -471,4 +455,195 @@ fn test_unsupported_source_chain_rejected() {
         ChainInfo::validate_source_chain(2, &supported_chains),
         Err(CrossChainError::UnknownSourceChain)
     );
+}
+
+// ── Signature from a different signer ────────────────────────────────────────
+
+mod signer_mismatch {
+    use crate::signatures::{PayloadSignature, SignatureScheme};
+    use crate::{CrossChainError, CrossChainPayload, PayloadMetadata};
+    use ed25519_dalek::{Signer, SigningKey};
+    use soroban_sdk::{Bytes, BytesN, Env, Symbol};
+
+    const VALIDATOR_SEED: [u8; 32] = [0x11; 32];
+    const OTHER_SEED: [u8; 32] = [0x22; 32];
+
+    fn valid_payload(e: &Env) -> CrossChainPayload {
+        CrossChainPayload {
+            payload_id: BytesN::from_array(e, &[1u8; 32]),
+            source_chain_id: 1,
+            destination_chain_id: 2,
+            sender: Bytes::from_slice(e, &[0xAA; 32]),
+            recipient: Bytes::from_slice(e, &[0xBB; 32]),
+            data: Bytes::from_slice(e, b"transfer:100"),
+            operation: Symbol::new(e, "transfer"),
+            metadata: PayloadMetadata {
+                version: 1,
+                timestamp: 1_000,
+                sequence: 1,
+                expiration_height: 10_000,
+                nonce: BytesN::from_array(e, &[2u8; 32]),
+            },
+            payload_hash: BytesN::from_array(e, &[3u8; 32]),
+            gas_limit: 1_000_000,
+        }
+    }
+
+    fn public_key(e: &Env, key: &SigningKey) -> BytesN<32> {
+        BytesN::from_array(e, &key.verifying_key().to_bytes())
+    }
+
+    /// Sign the payload hash with `signer`, labelling it with `claimed_key`.
+    fn sign(
+        e: &Env,
+        payload: &CrossChainPayload,
+        signer: &SigningKey,
+        claimed_key: BytesN<32>,
+    ) -> PayloadSignature {
+        let sig = signer.sign(&payload.payload_hash.to_array());
+        PayloadSignature {
+            signature_bytes: Bytes::from_slice(e, &sig.to_bytes()),
+            public_key: claimed_key,
+            scheme: SignatureScheme::Ed25519,
+            signer_index: 0,
+            signed_at_height: 100,
+            signed_timestamp: 1_000,
+        }
+    }
+
+    /// Control: the expected validator's own signature over the same payload
+    /// verifies, so the failures below are caused only by the signer.
+    #[test]
+    fn expected_signer_signature_verifies() {
+        let e = Env::default();
+        let payload = valid_payload(&e);
+        let validator = SigningKey::from_bytes(&VALIDATOR_SEED);
+        let validator_pk = public_key(&e, &validator);
+
+        let sig = sign(&e, &payload, &validator, validator_pk.clone());
+        assert_eq!(sig.verify_payload(&e, &payload, &validator_pk), Ok(()));
+    }
+
+    /// A genuine signature over a valid payload, but from a different signer
+    /// that honestly reports its own key, is rejected.
+    #[test]
+    fn different_signer_with_own_key_is_rejected() {
+        let e = Env::default();
+        let payload = valid_payload(&e);
+        let validator = SigningKey::from_bytes(&VALIDATOR_SEED);
+        let other = SigningKey::from_bytes(&OTHER_SEED);
+        let validator_pk = public_key(&e, &validator);
+        let other_pk = public_key(&e, &other);
+
+        let sig = sign(&e, &payload, &other, other_pk.clone());
+        // The signature is cryptographically valid for its own key...
+        assert_eq!(sig.verify_payload(&e, &payload, &other_pk), Ok(()));
+        // ...but not accepted as the validator's.
+        assert_eq!(
+            sig.verify_payload(&e, &payload, &validator_pk),
+            Err(CrossChainError::InvalidSignature)
+        );
+    }
+
+    /// A different signer's signature relabelled with the validator's public
+    /// key fails host Ed25519 verification, which aborts the invocation.
+    #[test]
+    #[should_panic]
+    fn different_signer_claiming_validator_key_fails_verification() {
+        let e = Env::default();
+        let payload = valid_payload(&e);
+        let validator = SigningKey::from_bytes(&VALIDATOR_SEED);
+        let other = SigningKey::from_bytes(&OTHER_SEED);
+        let validator_pk = public_key(&e, &validator);
+
+        let forged = sign(&e, &payload, &other, validator_pk.clone());
+        let _ = forged.verify_payload(&e, &payload, &validator_pk);
+    }
+}
+
+// ── Expired verification ledger boundary ─────────────────────────────────────
+
+mod expiry_boundary {
+    use crate::chain_info::ValidatorSet;
+    use crate::verification::VerificationContext;
+    use crate::{ChainInfo, CrossChainError, PayloadMetadata};
+    use soroban_sdk::{BytesN, Env, String};
+
+    const EXPIRATION_HEIGHT: u64 = 10_000;
+
+    fn metadata(e: &Env, expiration_height: u64) -> PayloadMetadata {
+        PayloadMetadata {
+            version: 1,
+            timestamp: 1_000,
+            sequence: 1,
+            expiration_height,
+            nonce: BytesN::from_array(e, &[2u8; 32]),
+        }
+    }
+
+    fn context_at(e: &Env, current_height: u64) -> VerificationContext {
+        VerificationContext {
+            payload_id: BytesN::from_array(e, &[1u8; 32]),
+            current_height,
+            current_timestamp: 2_000,
+            validator_set: ValidatorSet {
+                chain_info: ChainInfo {
+                    chain_id: 1,
+                    chain_name: String::from_str(e, "stellar"),
+                    network_version: 1,
+                    bridge_contract: BytesN::from_array(e, &[0u8; 32]),
+                    consensus_round: 1,
+                    is_active: true,
+                },
+                quorum_threshold: 2,
+                total_validators: 3,
+                validator_list_hash: BytesN::from_array(e, &[9u8; 32]),
+                version: 1,
+            },
+            payload_hash: BytesN::from_array(e, &[3u8; 32]),
+            min_signatures_required: 2,
+            enforce_ordering: false,
+            replay_protection_enabled: true,
+        }
+    }
+
+    #[test]
+    fn one_ledger_before_expiration_is_accepted() {
+        let e = Env::default();
+        let meta = metadata(&e, EXPIRATION_HEIGHT);
+        assert_eq!(context_at(&e, EXPIRATION_HEIGHT - 1).check_not_expired(&meta), Ok(()));
+    }
+
+    #[test]
+    fn exactly_at_expiration_ledger_is_accepted() {
+        let e = Env::default();
+        let meta = metadata(&e, EXPIRATION_HEIGHT);
+        assert_eq!(context_at(&e, EXPIRATION_HEIGHT).check_not_expired(&meta), Ok(()));
+    }
+
+    #[test]
+    fn one_ledger_past_expiration_is_rejected() {
+        let e = Env::default();
+        let meta = metadata(&e, EXPIRATION_HEIGHT);
+        assert_eq!(
+            context_at(&e, EXPIRATION_HEIGHT + 1).check_not_expired(&meta),
+            Err(CrossChainError::PayloadExpired)
+        );
+    }
+
+    #[test]
+    fn extreme_ledger_values_do_not_overflow() {
+        let e = Env::default();
+        // Never-expiring payload stays valid at the highest ledger.
+        assert_eq!(
+            context_at(&e, u64::MAX).check_not_expired(&metadata(&e, u64::MAX)),
+            Ok(())
+        );
+        // A payload that expired at ledger 0 is rejected from ledger 1 on.
+        assert_eq!(context_at(&e, 0).check_not_expired(&metadata(&e, 0)), Ok(()));
+        assert_eq!(
+            context_at(&e, 1).check_not_expired(&metadata(&e, 0)),
+            Err(CrossChainError::PayloadExpired)
+        );
+    }
 }
