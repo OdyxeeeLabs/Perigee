@@ -138,8 +138,10 @@ const isPlainJsonObject = (b: unknown): b is Record<string, unknown> =>
  *   • non-object bodies (`null`, arrays, primitives)
  *   • bodies that fail the supplied `BodyValidator`
  *
- * GET / DELETE / HEAD are forwarded unchanged — these helpers are
- * specifically about hardening bodies, not adding auth.
+ * Every other method (GET / DELETE / HEAD / OPTIONS …) is forwarded to the
+ * handler unchanged, without consulting `isValid` or inspecting `req.body` —
+ * a body on those methods is irrelevant to the route, so it must never cause
+ * a 400. These helpers are specifically about hardening bodies, not auth.
  */
 export function validateBody<T>(
   handler: NextApiHandler,
