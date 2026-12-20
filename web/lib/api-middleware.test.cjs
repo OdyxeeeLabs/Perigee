@@ -189,6 +189,56 @@ test('validateBody: passes through for non-body methods', async () => {
   assert.equal(res.statusCode, 200);
 });
 
+for (const method of ['GET', 'DELETE']) {
+  for (const [label, body] of [
+    ['no body', undefined],
+    ['null body', null],
+    ['array body', [1, 2, 3]],
+    ['string body', 'not-json'],
+    ['object failing the guard', { name: '' }],
+  ]) {
+    test(`validateBody: forwards ${method} with ${label} without validating it`, async () => {
+      let guardCalls = 0;
+      let reachedHandler = false;
+      let seenReq;
+      const handler = async (req, res) => {
+        reachedHandler = true;
+        seenReq = req;
+        res.status(204).json(undefined);
+      };
+      // Strict guard: would reject anything if it were consulted.
+      const isValid = () => {
+        guardCalls += 1;
+        return false;
+      };
+      const wrapped = makeValidatedHandler(handler, isValid);
+
+      const req = fakeReq({ method, body });
+      const res = fakeRes();
+      await wrapped(req, res);
+
+      assert.equal(reachedHandler, true, `${method} handler must be called`);
+      assert.equal(seenReq, req, 'request is forwarded unchanged');
+      assert.equal(guardCalls, 0, `${method} body must not be validated`);
+      assert.equal(res.statusCode, 204, 'handler status, not a 400');
+    });
+  }
+}
+
+test('validateBody: source forwards every non-body method before validating', () => {
+  const src = require('node:fs').readFileSync(
+    require('node:path').join(__dirname, 'api-middleware.ts'),
+    'utf8',
+  );
+  const fn = src.slice(src.indexOf('export function validateBody'));
+  const guardIdx = fn.indexOf('isPlainJsonObject(req.body)');
+  const forwardIdx = fn.search(
+    /req\.method !== "POST"[\s\S]*?req\.method !== "PUT"[\s\S]*?req\.method !== "PATCH"[\s\S]*?return handler\(req, res\)/,
+  );
+  assert.ok(forwardIdx !== -1, 'non-POST/PUT/PATCH requests are forwarded');
+  assert.ok(forwardIdx < guardIdx, 'forwarding happens before any body check');
+});
+
 test('validateBody: rejects null body', async () => {
   const handler = async (_req, res) => res.status(200).json({ ok: true });
   const wrapped = makeValidatedHandler(handler, () => true);
