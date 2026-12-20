@@ -422,3 +422,53 @@ fn test_encoded_payload_size_fields() {
     // For "none" compression the sizes are equal.
     assert_eq!(encoded.original_size, encoded.compressed_size);
 }
+
+// ── C17 — Unsupported source-chain validation tests ──────────────────────────
+
+#[test]
+fn test_unsupported_source_chain_rejected() {
+    let e = Env::default();
+    let bridge_contract = BytesN::from_array(&e, &[0u8; 32]);
+
+    let supported_chains = [
+        ChainInfo {
+            chain_id: 1,
+            chain_name: String::from_str(&e, "stellar"),
+            network_version: 1,
+            bridge_contract: bridge_contract.clone(),
+            consensus_round: 100,
+            is_active: true,
+        },
+        ChainInfo {
+            chain_id: 2,
+            chain_name: String::from_str(&e, "ethereum"),
+            network_version: 1,
+            bridge_contract,
+            consensus_round: 200,
+            is_active: false,
+        },
+    ];
+
+    // Supported and active source chain succeeds.
+    let valid = ChainInfo::validate_source_chain(1, &supported_chains);
+    assert!(valid.is_ok());
+    assert_eq!(valid.unwrap().chain_id, 1);
+
+    // Unrecognized source chain ID is rejected with UnknownSourceChain.
+    assert_eq!(
+        ChainInfo::validate_source_chain(999, &supported_chains),
+        Err(CrossChainError::UnknownSourceChain)
+    );
+
+    // Zero chain ID is rejected with UnknownSourceChain.
+    assert_eq!(
+        ChainInfo::validate_source_chain(0, &supported_chains),
+        Err(CrossChainError::UnknownSourceChain)
+    );
+
+    // Inactive source chain is rejected with UnknownSourceChain.
+    assert_eq!(
+        ChainInfo::validate_source_chain(2, &supported_chains),
+        Err(CrossChainError::UnknownSourceChain)
+    );
+}

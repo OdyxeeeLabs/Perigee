@@ -1,3 +1,4 @@
+use crate::errors::CrossChainError;
 use soroban_sdk::{contracttype, BytesN, String};
 
 /// Identifies a blockchain network
@@ -16,6 +17,24 @@ pub struct ChainInfo {
     pub consensus_round: u64,
     /// Whether this chain is active in the cross-chain network
     pub is_active: bool,
+}
+
+impl ChainInfo {
+    /// Validate that `source_chain_id` corresponds to a supported, active
+    /// source chain in `supported_chains`.
+    pub fn validate_source_chain(
+        source_chain_id: u64,
+        supported_chains: &[ChainInfo],
+    ) -> Result<&ChainInfo, CrossChainError> {
+        if source_chain_id == 0 {
+            return Err(CrossChainError::UnknownSourceChain);
+        }
+
+        supported_chains
+            .iter()
+            .find(|chain| chain.chain_id == source_chain_id && chain.is_active)
+            .ok_or(CrossChainError::UnknownSourceChain)
+    }
 }
 
 /// Represents a bridge endpoint between two chains
