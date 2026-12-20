@@ -232,4 +232,43 @@ void (async () => {
       "API Error 400: name is required",
     );
   }
+
+  // W07: FormData bodies are passed through untouched: not JSON-stringified
+  // and no forced JSON Content-Type (fetch sets the multipart boundary).
+  {
+    const originalFetch = globalThis.fetch;
+    const seen: Array<{ body: unknown; contentType: string | null; accept: string | null }> = [];
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      seen.push({ body: init?.body, contentType: headers.get("Content-Type"), accept: headers.get("Accept") });
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    try {
+      const form = new FormData();
+      form.append("name", "vault report");
+      form.append("file", new Blob(["wasm"], { type: "application/wasm" }), "contract.wasm");
+
+      await apiClient.post("/uploads", form);
+      await apiClient.put("/uploads/1", form);
+
+      for (const call of seen) {
+        assert.equal(call.body, form, "the same FormData instance reaches fetch");
+        assert.ok(call.body instanceof FormData, "not JSON-stringified");
+        assert.equal(call.contentType, null, "no forced JSON content type");
+        assert.equal(call.accept, "application/json");
+      }
+      assert.equal(seen.length, 2);
+
+      // A plain object, by contrast, is stringified with a JSON content type.
+      await apiClient.post("/vaults", { name: "v" });
+      assert.equal(seen[2].body, JSON.stringify({ name: "v" }));
+      assert.equal(seen[2].contentType, "application/json");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  }
 })();
