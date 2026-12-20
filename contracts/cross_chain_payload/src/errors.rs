@@ -1,66 +1,96 @@
 use soroban_sdk::contracttype;
 
-/// Errors that can occur during cross-chain payload verification
+/// Errors that can occur during cross-chain payload verification.
+///
+/// Each variant's description names its failure category (integrity,
+/// authentication, consensus, freshness, replay protection, routing, input,
+/// availability, capacity, fees, liquidity, storage, authorization) so callers
+/// can decide whether to retry, fix the payload, or surface the error.
+///
+/// The numeric codes returned by [`CrossChainError::as_u32`] are part of the
+/// external interface and must not change; add new variants with new codes.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CrossChainError {
-    /// Payload hash does not match
+    /// Integrity: the payload's hash does not match the hash that was signed or
+    /// submitted, so the payload may have been altered in transit. Code `1`.
     InvalidPayloadHash,
-    /// One or more signatures are invalid
+    /// Authentication: at least one signature does not verify against its
+    /// claimed validator key. Code `2`.
     InvalidSignature,
-    /// Not enough signatures to reach consensus
+    /// Consensus: fewer valid validator signatures were provided than the
+    /// verification threshold requires. Code `3`.
     InsufficientSignatures,
-    /// Signature verification failed with unknown error
+    /// Authentication: signature checking failed for a reason not covered by a
+    /// more specific signature error. Code `4`.
     SignatureVerificationFailed,
-    /// Payload has expired
+    /// Freshness: the payload's validity window has passed, so it can no longer be
+    /// executed. Code `5`.
     PayloadExpired,
-    /// Payload hash already verified (replay attack detected)
+    /// Replay protection: this payload hash was already verified once and cannot
+    /// be processed again. Code `6`.
     ReplayAttack,
-    /// Validator set is invalid or missing
+    /// Configuration: the validator set is missing, empty or otherwise unusable for
+    /// verification. Code `7`.
     InvalidValidatorSet,
-    /// Validator is not in the active set
+    /// Authentication: a signature comes from a key that is not part of the active
+    /// validator set. Code `8`.
     ValidatorNotInSet,
-    /// Sender is not authorized to execute payload
+    /// Authorization: the caller is not allowed to execute this payload. Code `9`.
     UnauthorizedSender,
-    /// Recipient chain or address is invalid
+    /// Routing: the destination chain or recipient address in the payload is not
+    /// valid. Code `10`.
     InvalidRecipient,
-    /// Source chain is not recognized
+    /// Routing: the source chain ID is zero, not in the supported list, or the
+    /// chain is marked inactive (see `ChainInfo::validate_source_chain`). Code `11`.
     UnknownSourceChain,
-    /// Destination chain is not accessible
+    /// Routing: the destination chain is known but cannot currently be reached.
+    /// Code `12`.
     InaccessibleDestinationChain,
-    /// Bridge between chains is disabled or inactive
+    /// Availability: the bridge between the source and destination chains is
+    /// disabled or inactive. Code `13`.
     BridgeInactive,
-    /// Payload data is malformed
+    /// Input: the payload data is structurally invalid (missing or inconsistent
+    /// fields). Code `14`.
     MalformedPayload,
-    /// Encoding/decoding of payload failed
+    /// Input: the payload could not be encoded or decoded. Code `15`.
     EncodingError,
-    /// Operation is not supported
+    /// Input: the requested operation is not supported by this contract. Code `16`.
     UnsupportedOperation,
-    /// Gas limit is too low for execution
+    /// Execution: the gas limit supplied is too low to execute the payload.
+    /// Code `17`.
     InsufficientGas,
-    /// Verification context is missing required data
+    /// Input: the verification context is missing data needed to verify the
+    /// payload. Code `18`.
     IncompleteVerificationContext,
-    /// Nonce has already been used (replay protection)
+    /// Replay protection: the payload's nonce has already been consumed. Code `19`.
     NonceAlreadyUsed,
-    /// Timestamp is too far in the past or future
+    /// Freshness: the payload timestamp is too far in the past or the future to be
+    /// accepted. Code `20`.
     InvalidTimestamp,
-    /// Sequence number is out of order
+    /// Ordering: the payload's sequence number is not the next one expected.
+    /// Code `21`.
     SequenceOutOfOrder,
-    /// Cross-chain contract is in maintenance mode
+    /// Availability: the contract is in maintenance mode and is not processing
+    /// payloads. Code `22`.
     MaintenanceMode,
-    /// Generic verification failure
+    /// Verification: a catch-all for verification failures not covered by a more
+    /// specific variant. Code `23`.
     VerificationFailed,
-    /// Too many payloads pending verification
+    /// Capacity: too many payloads are pending verification; retry later.
+    /// Code `24`.
     BacklogExceeded,
-    /// Bridge fee validation failed
+    /// Fees: the bridge fee attached to the payload is missing, too low or
+    /// otherwise invalid. Code `25`.
     FeeValidationFailed,
-    /// Liquidity pool error
+    /// Liquidity: the liquidity pool cannot cover the transfer. Code `26`.
     LiquidityError,
-    /// Storage operation failed
+    /// Storage: reading or writing contract storage failed. Code `27`.
     StorageError,
-    /// Unauthorized operation
+    /// Authorization: the caller lacks permission for this administrative or
+    /// restricted operation. Code `28`.
     Unauthorized,
-    /// Generic error
+    /// Fallback for errors that fit no other category. Code `255`.
     Unknown,
 }
 
