@@ -6,7 +6,6 @@ import {
   nextMilestoneFrom,
   shouldAnnounce,
 } from "@/lib/a11y/live-region";
-import { usePrefersReducedMotion } from "@/hooks/usePrefersReducedMotion";
 
 export interface LiveTimerProps {
   /** Whether the operation is still running. */
@@ -32,14 +31,18 @@ export interface LiveTimerProps {
  * wakes only when the next milestone is due, announcing at most one message
  * per `stepMs`.
  *
- * The interval itself ticks every second to keep the *visual* readout
- * accurate, but it only writes to the live region when a milestone is
- * crossed, and it never writes the same text twice.
+ * The interval ticks every second to keep the visible readout accurate, but
+ * it only writes to the live region when a milestone is crossed, and it never
+ * writes the same text twice.
  *
- * Under `prefers-reduced-motion: reduce` the visual readout stops updating
- * entirely: a number changing every second is motion, and an unnecessary one
- * for a sighted user who can read the operation is still in progress. The
- * announcements continue — they carry information, they are not decoration.
+ * Reduced motion (issue W20): the readout keeps updating. It is plain text
+ * whose content changes — a status update, not animation — and freezing it
+ * under `prefers-reduced-motion: reduce` would make a running operation
+ * indistinguishable from a stalled one, the stopped-spinner mistake from
+ * #702. Nothing here animates in the first place: no CSS transition or
+ * keyframe and no Framer Motion value drives the change, so there is no
+ * motion to reduce and no animation the time updates depend on. Milestone
+ * announcements continue as before.
  *
  * @example
  * <LiveTimer running={isAnalysing} active={isAnalysing} label="Analysis" />
@@ -55,7 +58,6 @@ export function LiveTimer({
   const [announcement, setAnnouncement] = useState("");
   const startedAt = useRef<number | null>(null);
   const announcedUpTo = useRef<number>(0);
-  const prefersReduced = usePrefersReducedMotion();
   const lastText = useRef<string | null>(null);
 
   useEffect(() => {
@@ -74,8 +76,9 @@ export function LiveTimer({
       if (started === null) return;
 
       const now = Date.now() - started;
-      // The visual readout is motion; under `reduce` only the milestones move.
-      if (prefersReduced !== true) setElapsed(now);
+      // Always a plain text swap: content changing is a status update, not
+      // motion, so it continues under prefers-reduced-motion.
+      setElapsed(now);
 
       // Note the argument: the last milestone announced, not `now`. Passing
       // `now` would skip the milestone the clock is currently sitting on.
@@ -92,7 +95,7 @@ export function LiveTimer({
     }, 1000);
 
     return () => clearInterval(tick);
-  }, [running, stepMs, label, prefersReduced]);
+  }, [running, stepMs, label]);
 
   // A completed run should say so exactly once, at the point it ends.
   useEffect(() => {
@@ -103,16 +106,22 @@ export function LiveTimer({
   if (!active) return null;
 
   return (
-    <div className="sr-only" aria-live="polite" aria-atomic="true" role="status">
-      {announcement}
+    <>
       {/*
-       * The visual readout is a separate, non-live element: a value changing
-       * every second inside a live region is exactly the flood described above.
+       * The visible readout is a separate, non-live element: a value changing
+       * every second inside a live region is exactly the flood described
+       * above. It is plain text — no transition, keyframe or motion value —
+       * so reduced motion changes nothing about how the time is communicated.
        */}
-      {prefersReduced !== true && elapsed > 0 ? (
-        <span aria-hidden="true">{formatElapsed(elapsed)}</span>
+      {running ? (
+        <span aria-hidden="true" data-testid="live-timer-readout">
+          {elapsed > 0 ? `${label}: ${formatElapsed(elapsed)}` : label}
+        </span>
       ) : null}
-    </div>
+      <div className="sr-only" aria-live="polite" aria-atomic="true" role="status">
+        {announcement}
+      </div>
+    </>
   );
 }
 

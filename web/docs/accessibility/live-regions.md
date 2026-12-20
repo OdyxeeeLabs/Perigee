@@ -52,13 +52,16 @@ elapsed time and waits for the clock to reach it. The function was renamed from
 `nextMilestone` to make that contract visible at the call site, and a test
 pins the difference.
 
-## Loaders, timers and reduced motion
+## Timers and reduced motion
 
-Under `prefers-reduced-motion: reduce`, `LiveTimer` stops updating its visual
-readout entirely: a number changing every second is motion, and an unnecessary
-one. The announcements continue — they carry information, they are not
-decoration. Same principle as #702's `loaderCue`: never let the motion be the
-only signal, and never remove the signal.
+`LiveTimer` never communicates time through animation, so
+`prefers-reduced-motion` changes nothing about it. The readout is plain text
+whose content changes each second; that is a status update — the "kept" row
+of #702's rule — not motion to reduce. Freezing it under `reduce`, the
+earlier behaviour, made a running operation indistinguishable from a stalled
+one, the same mistake as stopping a spinner ring. What the milestone policy
+protects against is unchanged: the per-second text swap stays out of the
+live region (`aria-hidden`), and announcements fire only at milestones.
 
 ## Connectivity hysteresis
 
@@ -90,4 +93,4 @@ settings:
 - [ ] Toggle the network mid-operation: one announcement per settled state, none during a flap.
 - [ ] Announce the same message twice through `useLiveAnnouncer` — both must be heard.
 - [ ] Confirm the visual readout is not announced (it is `aria-hidden`).
-- [ ] Turn on "reduce motion" and confirm the visual counter stops while announcements continue.
+- [ ] Turn on "reduce motion" and confirm the readout keeps updating as plain text while announcements continue at milestones only.
