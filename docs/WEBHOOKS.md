@@ -20,12 +20,24 @@ X-Perigee-Signature: t=1760000000,v1=5257a869...
 Recompute it over the **raw** body, compare in constant time, and reject timestamps older
 than five minutes. `verify_signature(secret, header, body, now, 300)` does exactly this.
 
-## Retries and idempotency
+## Retries, ordering, and idempotency
 
-A delivery succeeds on any `2xx`. Anything else (including timeouts and connection errors)
-is retried after **1 minute, 5 minutes, 15 minutes, 1 hour, 6 hours and 24 hours**; after
-the last retry the delivery is dead-lettered. `X-Perigee-Event-Id` is the same on every
-retry, so deduplicate on it. Each retry is re-signed with a fresh timestamp.
+Delivery is **at-least-once** and **not guaranteed to be in order**:
+
+* **Retries and duplicates.** A delivery succeeds on any `2xx`. Retryable failures
+  (including timeouts, connection errors, and transient non-`2xx` responses) are retried
+  after **1 minute, 5 minutes, 15 minutes, 1 hour, 6 hours and 24 hours**; after the last
+  retry (or immediately on a non-retryable response) the delivery is dead-lettered. Each
+  retry is re-signed with a fresh timestamp. Because a request may time out after your
+  server already processed it—or an admin may trigger `replay(delivery_id, now)`—consumers
+  can receive the same event more than once.
+* **Out-of-order delivery.** A failed delivery waits on its retry backoff while newer
+  events continue to be delivered immediately, and dead-lettered deliveries can be
+  replayed later. Do not assume events arrive in the order they were created.
+* **Idempotent handlers.** Make webhook handlers idempotent and deduplicate on
+  `X-Perigee-Event-Id` (or the payload `id`), which stays the same across every retry and
+  replay. When ordering matters, compare the payload's `created_at` timestamp or reconcile
+  against current resource state before applying updates.
 
 ## Endpoints
 

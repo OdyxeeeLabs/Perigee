@@ -469,4 +469,53 @@ mod tests {
         assert_eq!(result.status, HealthStatus::Unhealthy);
         assert_eq!(result.error.as_deref(), Some("dependency timed out"));
     }
+
+    #[tokio::test]
+    async fn test_dependency_health_check_timeout_surfaces_unhealthy() {
+        let timeout = std::time::Duration::from_millis(5);
+        let timed_out_check = probe_with_timeout(
+            "postgres",
+            timeout,
+            std::future::pending::<DependencyCheck>(),
+        )
+        .await;
+
+        let response = HealthCheck::new(vec![
+            DependencyCheck::ok("redis", 2),
+            timed_out_check,
+        ]);
+
+        assert_eq!(response.status, HealthStatus::Unhealthy);
+        let pg = response.checks.get("postgres").expect("postgres check missing");
+        assert_eq!(pg.status, HealthStatus::Unhealthy);
+        assert_eq!(pg.latency_ms, Some(timeout.as_millis() as u64));
+        assert_eq!(pg.error.as_deref(), Some("dependency timed out"));
+        assert_eq!(
+            response.checks.get("redis").expect("redis check missing").status,
+            HealthStatus::Healthy
+        );
+    }
+
+    #[tokio::test]
+    async fn test_liveness_succeeds_while_readiness_reports_dependency_failure() {
+        let svc = HealthService::new(HealthConfig {
+            database_url: None,
+            redis_url: Some("invalid://redis".to_string()),
+            rpc_node_urls: vec![],
+        });
+
+        let live = svc.check_live().await;
+        assert_eq!(live.status, HealthStatus::Healthy);
+        assert!(live.checks.is_empty());
+
+        let ready = svc.check_ready().await;
+        assert_eq!(ready.status, HealthStatus::Unhealthy);
+        let redis = ready.checks.get("redis").expect("redis check missing");
+        assert_eq!(redis.status, HealthStatus::Unhealthy);
+        assert_eq!(redis.error.as_deref(), Some("dependency unavailable"));
+
+        // Liveness still succeeds after a failed readiness check (process is not dead).
+        let live_after = svc.check_live().await;
+        assert_eq!(live_after.status, HealthStatus::Healthy);
+    }
 }
