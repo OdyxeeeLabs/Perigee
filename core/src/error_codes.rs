@@ -420,4 +420,57 @@ mod tests {
         assert_eq!(value["message"], "Vault not found");
         assert!(value.get("details").is_none() || value["details"].is_null());
     }
+
+    #[test]
+    fn test_app_error_maps_to_stable_public_code() {
+        use crate::AppError;
+
+        let cases = [
+            (
+                AppError::NotFound("vault 123 not found".to_string()),
+                AppError::NotFound("reworded missing resource message".to_string()),
+                ErrorCode::NotFound,
+                "NOT_FOUND",
+            ),
+            (
+                AppError::PolicyExpired("policy expired at 2026-01-01T00:00:00Z".to_string()),
+                AppError::PolicyExpired("authorization window closed".to_string()),
+                ErrorCode::PolicyExpired,
+                "POLICY_EXPIRED",
+            ),
+            (
+                AppError::Unauthorized("missing bearer token".to_string()),
+                AppError::Unauthorized("credentials rejected".to_string()),
+                ErrorCode::Unauthorized,
+                "UNAUTHORIZED",
+            ),
+            (
+                AppError::Internal("database connection refused".to_string()),
+                AppError::Internal("unexpected backend failure".to_string()),
+                ErrorCode::InternalServerError,
+                "INTERNAL_SERVER_ERROR",
+            ),
+            (
+                AppError::with_code(ErrorCode::InvalidWasm, "corrupted wasm header"),
+                AppError::with_code(ErrorCode::InvalidWasm, "different wording for bad bytecode"),
+                ErrorCode::InvalidWasm,
+                "INVALID_WASM",
+            ),
+        ];
+
+        for (first, reworded, expected_code, expected_public_code) in cases {
+            assert_eq!(first.error_code(), expected_code);
+            assert_eq!(reworded.error_code(), expected_code);
+            assert_eq!(first.error_code().as_str(), expected_public_code);
+            assert_eq!(reworded.error_code().as_str(), expected_public_code);
+
+            let first_resp = ErrorResponse::from_error_code(first.error_code(), first.to_string());
+            let reworded_resp =
+                ErrorResponse::from_error_code(reworded.error_code(), reworded.to_string());
+
+            assert_eq!(first_resp.code, expected_public_code);
+            assert_eq!(reworded_resp.code, expected_public_code);
+            assert_eq!(first_resp.code, reworded_resp.code);
+        }
+    }
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 
 /**
  * High-contrast toggle — issue #701.
@@ -72,25 +72,35 @@ export function HighContrastToggle({
   preference?: ContrastPreference;
   onChange?: (value: ContrastPreference) => void;
 }) {
+  const inputId = useId();
+  const statusId = useId();
   const [local, setLocal] = useState<ContrastPreference>(preference ?? "normal");
 
   const active = preference ?? local;
+  const isEnabled = active === "high";
 
   return (
     <div className="flex items-center gap-2">
       <input
-        id="high-contrast-toggle"
+        id={inputId}
         type="checkbox"
-        checked={active === "high"}
+        role="switch"
+        checked={isEnabled}
+        aria-checked={isEnabled}
+        aria-label="Toggle high contrast mode"
+        aria-describedby={statusId}
         onChange={(event) => {
           const next: ContrastPreference = event.target.checked ? "high" : "normal";
           setLocal(next);
           onChange?.(next);
         }}
       />
-      <label htmlFor="high-contrast-toggle" className="text-sm">
+      <label htmlFor={inputId} className="text-sm">
         High contrast
       </label>
+      <span id={statusId} className="sr-only">
+        {isEnabled ? "High contrast mode enabled" : "High contrast mode disabled"}
+      </span>
     </div>
   );
 }
