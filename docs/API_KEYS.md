@@ -94,8 +94,27 @@ curl -sS https://api.perigee.example/v1/integrations/api-key \
 * Treat the key like a password: keep it in a secret manager or an injected
   environment variable, never in source control, URLs, query strings, client-side
   code or logs.
-* Rotate on a schedule and immediately after any suspected exposure: call
-  `POST /api-keys/:key_id/rotate`, deploy the new secret, and the old one is
-  already dead.
+* Rotate on a schedule and immediately after any suspected exposure.
 * Revoke keys for decommissioned integrations with `DELETE /api-keys/:key_id`.
 * Keys start with `pgk_`, so secret scanners can be configured to flag them.
+
+## Rotating keys
+
+### Zero-downtime rotation (overlapping keys)
+
+`POST /api-keys/:key_id/rotate` invalidates the previous secret immediately. To
+rotate without dropping in-flight requests, overlap a new key with the old one:
+
+1. **Create a replacement key** with the same scopes via `POST /api-keys`
+   (within the 25 active-key limit). Both the old and new keys are now active.
+2. **Roll out the new secret** to your secret manager and clients, and confirm
+   each instance authenticates with `GET /integrations/api-key`.
+3. **Verify the old key is idle** by checking `last_used_at` in `GET /api-keys`
+   until no traffic is still using it.
+4. **Retire the old key** permanently with `DELETE /api-keys/:key_id`.
+
+### Immediate rotation (suspected exposure)
+
+If a key may have been leaked, call `POST /api-keys/:key_id/rotate` (or
+`DELETE /api-keys/:key_id` to disable it outright). The previous secret stops
+working immediately, so deploy the newly returned secret to clients right away.
